@@ -1,0 +1,12 @@
+.env
+secrets/*
+!secrets/.gitkeep
+work/*
+!work/.gitkeep
+logs/*
+!logs/.gitkeep
+state/*.json
+__pycache__/
+*.pyc
+.venv/
+venv/
