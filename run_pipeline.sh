@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Daily unattended run. Every stage writes into work/, which is wiped first.
-set -euo pipefail
+# -E matters: without it the ERR trap below is not inherited by run_step/run_ffmpeg,
+# so a failing stage would exit silently with no log line and no notification.
+set -Eeuo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"

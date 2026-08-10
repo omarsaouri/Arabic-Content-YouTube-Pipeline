@@ -5,7 +5,14 @@ import pathlib
 import subprocess
 import sys
 
-import edge_tts
+import truststore
+
+# Trust the OS certificate store (TLS-intercepting corporate proxy). This has to run
+# *before* edge_tts is imported: edge-tts builds its SSL context from certifi at module
+# import time, so injecting afterwards leaves that context still pinned to certifi.
+truststore.inject_into_ssl()
+
+import edge_tts  # noqa: E402  (see truststore note above)
 
 WORK = pathlib.Path("work")
 AUDIO_DIR = WORK / "audio"
@@ -13,6 +20,9 @@ AUDIO_DIR = WORK / "audio"
 VOICE = "ar-SA-HamedNeural"   # fluent MSA male voice
 # Alternative: "ar-SA-ZariyahNeural" (female MSA)
 RATE = "+0%"
+# edge-tts 7.x defaults to SentenceBoundary; the karaoke captions need per-word timing,
+# and without this the stream yields no WordBoundary events at all.
+BOUNDARY = "WordBoundary"
 TTS_ATTEMPTS = 3             # bounded — edge-tts wraps an unofficial endpoint
 TTS_BACKOFF = 3              # seconds, multiplied by attempt number
 
@@ -35,7 +45,7 @@ async def synth_segment(text: str, out_path: pathlib.Path) -> list[dict]:
     for attempt in range(1, TTS_ATTEMPTS + 1):
         words: list[dict] = []
         try:
-            communicate = edge_tts.Communicate(text, VOICE, rate=RATE)
+            communicate = edge_tts.Communicate(text, VOICE, rate=RATE, boundary=BOUNDARY)
             with open(out_path, "wb") as f:
                 async for chunk in communicate.stream():
                     if chunk["type"] == "audio":
