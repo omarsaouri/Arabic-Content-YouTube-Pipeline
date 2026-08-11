@@ -78,11 +78,9 @@ def _self_check() -> None:
     tmp = WORK / "selfcheck"          # relative: see ass_filter's path rule
     tmp.mkdir(parents=True, exist_ok=True)
     ass = tmp / "c.ass"
-    ass.write_text(
-        build_captions.ASS_HEADER +
-        build_captions.dialogue_line([{"text": "الأفلاج", "start": 0.0, "end": 0.8},
-                                      {"text": "عُمان", "start": 0.9, "end": 1.6}]) + "\n",
-        encoding="utf-8")
+    lines = build_captions.dialogue_lines([{"text": "الأفلاج", "start": 0.0, "end": 0.8},
+                                           {"text": "عُمان", "start": 0.9, "end": 1.6}])
+    ass.write_text(build_captions.ASS_HEADER + "\n".join(lines) + "\n", encoding="utf-8")
 
     blank, captioned = tmp / "b.mp4", tmp / "c.png"
     subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=1920x1080:d=2",

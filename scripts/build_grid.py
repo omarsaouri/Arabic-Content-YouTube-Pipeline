@@ -3,9 +3,7 @@ import json
 import pathlib
 import sys
 
-import arabic_reshaper
-from bidi.algorithm import get_display
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, features as pil_features
 
 WORK = pathlib.Path("work")
 IMG_DIR = WORK / "images"
@@ -24,12 +22,6 @@ TITLE_OFFSET_Y = BUBBLE_D // 2 + 20            # title top edge, below the bubbl
 TITLE_MAX_W = 440                              # keep labels from colliding with neighbours
 RING_WIDTH = 6
 RING_COLOR = (245, 245, 245)
-
-
-def shape_arabic(text: str) -> str:
-    """Pillow's Windows wheels ship without libraqm, so it draws Arabic as
-    unjoined left-to-right letters. Reshape + bidi here instead."""
-    return get_display(arabic_reshaper.reshape(text))
 
 
 def load_font(size: int) -> ImageFont.FreeTypeFont:
@@ -53,10 +45,12 @@ def bubble_center(index: int) -> tuple[int, int]:
 
 def fit_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont,
              max_w: int) -> str:
-    """Trim an over-long label instead of letting it overlap the next bubble."""
-    if draw.textlength(text, font=font) <= max_w:
+    """Trim an over-long label instead of letting it overlap the next bubble.
+    Operates on raw logical Arabic text — trimming from the end removes the
+    last-read (visually leftmost) words, which is where an RTL ellipsis belongs."""
+    if draw.textlength(text, font=font, direction="rtl") <= max_w:
         return text
-    while text and draw.textlength(text + "…", font=font) > max_w:
+    while text and draw.textlength(text + "…", font=font, direction="rtl") > max_w:
         text = text[:-1]
     return text + "…"
 
@@ -85,9 +79,9 @@ def main() -> None:
             outline=RING_COLOR, width=RING_WIDTH,
         )
 
-        label = fit_text(draw, shape_arabic(sub["bubble_title"]), title_font, TITLE_MAX_W)
+        label = fit_text(draw, sub["bubble_title"], title_font, TITLE_MAX_W)
         draw.text((cx, cy + TITLE_OFFSET_Y), label, font=title_font,
-                  fill="white", anchor="ma")   # middle-ascender: horizontally centred
+                  fill="white", anchor="ma", direction="rtl")   # middle-ascender: horizontally centred
 
         positions[i] = {"cx": cx, "cy": cy, "radius": BUBBLE_D // 2}
 
@@ -107,15 +101,17 @@ def _self_check() -> None:
         assert 0 <= cx - BUBBLE_D // 2 and cx + BUBBLE_D // 2 <= CANVAS_W
         assert 0 <= cy - BUBBLE_D // 2 and cy + BUBBLE_D // 2 + TITLE_SIZE <= CANVAS_H
 
-    shaped = shape_arabic("مخازن جماعية")
-    assert shaped != "مخازن جماعية", "text was not reshaped"
-    assert len(shaped) > 0
+    # Pillow needs libraqm to shape (join) and bidi-reorder Arabic itself — without it,
+    # drawing raw Arabic renders as disconnected LTR letters. Reshaping manually here
+    # instead would double-shape on top of raqm and garble the text just the same.
+    assert pil_features.check("raqm"), "Pillow lacks libraqm — Arabic text cannot render correctly"
 
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     font = load_font(TITLE_SIZE)
     assert fit_text(d, "قصير", font, TITLE_MAX_W) == "قصير"
     assert fit_text(d, "طويل " * 40, font, TITLE_MAX_W).endswith("…")
-    assert d.textlength(fit_text(d, "طويل " * 40, font, TITLE_MAX_W), font=font) <= TITLE_MAX_W
+    trimmed = fit_text(d, "طويل " * 40, font, TITLE_MAX_W)
+    assert d.textlength(trimmed, font=font, direction="rtl") <= TITLE_MAX_W
     print("build_grid self-check ok")
 
 

@@ -4,7 +4,3 @@ requests==2.34.2
 google-api-python-client==2.198.0
 google-auth==2.56.3
 google-auth-oauthlib==1.4.0
-# Pillow's Windows wheels ship without libraqm, so Arabic text in the grid PNG
-# needs explicit shaping + bidi. libass (captions) shapes on its own, unaffected.
-arabic-reshaper==3.0.1
-python-bidi==0.6.11
