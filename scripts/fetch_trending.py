@@ -32,9 +32,29 @@ YT_REGIONS = ["EG", "SA", "AE", "MA", "JO"]
 NOISE_PREFIXES = ("Special:", "خاص:", "Portal:", "بوابة:", "Wikipedia:", "ويكيبيديا:")
 NOISE_EXACT = {"Main_Page", "الصفحة_الرئيسية"}
 
+# YouTube's "most popular" chart skews heavily toward these categories, which are
+# structurally irrelevant to this channel's history/geography/dish/folklore/economic
+# scope regardless of title wording. categoryId is already in the snippet we fetch,
+# so this costs no extra API call. Denylist (not allowlist) so legitimate trending
+# items in categories we didn't think to name still get through.
+YT_NOISE_CATEGORY_IDS = {
+    "10",  # Music
+    "20",  # Gaming
+    "17",  # Sports
+    "23",  # Comedy
+    "15",  # Pets & Animals
+    "2",   # Autos & Vehicles
+    "1",   # Film & Animation (movie teasers/trailers)
+    "24",  # Entertainment (movie trailers, celebrity content)
+}
+
 
 def _is_noise(title: str) -> bool:
     return title in NOISE_EXACT or title.startswith(NOISE_PREFIXES)
+
+
+def _is_noisy_category(category_id: str) -> bool:
+    return category_id in YT_NOISE_CATEGORY_IDS
 
 
 def fetch_wikimedia_trending() -> list[dict]:
@@ -108,8 +128,9 @@ def fetch_youtube_trending() -> list[dict]:
                     regionCode=region, maxResults=YT_MAX_RESULTS,
                 ).execute()
                 for item in resp.get("items", []):
-                    title = item.get("snippet", {}).get("title")
-                    if title:
+                    snippet = item.get("snippet", {})
+                    title = snippet.get("title")
+                    if title and not _is_noisy_category(snippet.get("categoryId", "")):
                         out.append({"title": title, "source": "youtube"})
                 break
             except HttpError as exc:
@@ -157,6 +178,12 @@ def _self_check() -> None:
     assert _is_noise("Wikipedia:About")
     assert _is_noise("ويكيبيديا:عن")
     assert not _is_noise("جامعة_القاهرة")
+
+    assert _is_noisy_category("10")  # Music
+    assert _is_noisy_category("20")  # Gaming
+    assert not _is_noisy_category("25")  # News & Politics
+    assert not _is_noisy_category("27")  # Education
+    assert not _is_noisy_category("")  # missing categoryId — don't over-filter
 
     fake_articles = [
         {"article": "Main_Page"},

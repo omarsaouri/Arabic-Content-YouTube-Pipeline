@@ -99,7 +99,9 @@ Currently trending in the Arab world (for INSPIRATION ONLY — these are NOT
 candidates themselves, they fail the novelty test by definition since they are
 already widely known right now; use them only to find a specific, niche angle
 connected to WHY something is currently visible, not to propose the trending
-subject itself):
+subject itself). Ignore any music releases, gaming content, sports results, or
+general entertainment/celebrity items in this list — they are not relevant to
+this channel's scope no matter how prominent they are:
 {trending}
 
 REJECTION TEST — a topic fails and must not be proposed if it is something a
@@ -147,7 +149,10 @@ candidate topic below from 0-10 on two axes:
   angle rather than the trending subject itself? 0 = no connection, 10 =
   strong, well-chosen connection. This score is ADVISORY ONLY — it never
   overrides novelty/watchability, it only breaks ties among candidates that
-  already clear the floor on those two axes.
+  already clear the floor on those two axes. Music releases, gaming content,
+  sports results, and general entertainment/celebrity items in the trending
+  list are noise, not signal — never award topical_relevance for a connection
+  to one of those.
 
 Currently trending (for topical_relevance scoring context only):
 {trending}
