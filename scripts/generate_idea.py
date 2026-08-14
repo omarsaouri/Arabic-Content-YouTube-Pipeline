@@ -49,6 +49,7 @@ def ask_claude_json(prompt: str, allowed_tools: str | None = None) -> dict:
 
     last_error: Exception | None = None
     for attempt in range(1, CLI_ATTEMPTS + 1):
+        result = None
         try:
             result = subprocess.run(
                 cmd, input=prompt,
@@ -66,9 +67,13 @@ def ask_claude_json(prompt: str, allowed_tools: str | None = None) -> dict:
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired,
                 json.JSONDecodeError, KeyError, RuntimeError) as exc:
             last_error = exc
-            detail = getattr(exc, "stderr", "") or ""
+            # exc.stderr only exists for subprocess errors; for a JSON parse failure the
+            # process exited 0, so the useful detail is on `result` (stdout/stderr) instead.
+            stderr = getattr(exc, "stderr", None) or (result.stderr if result else "") or ""
+            stdout_snippet = result.stdout[:300] if result else ""
             print(f"  claude call failed (attempt {attempt}/{CLI_ATTEMPTS}): "
-                  f"{type(exc).__name__}: {exc} {detail[:300]}", file=sys.stderr)
+                  f"{type(exc).__name__}: {exc} stderr={stderr[:300]!r} stdout={stdout_snippet!r}",
+                  file=sys.stderr)
             if attempt < CLI_ATTEMPTS:
                 time.sleep(CLI_BACKOFF * attempt)
 
@@ -89,6 +94,13 @@ folklore, architecture, economic history.
 
 Already used — do NOT repeat or closely overlap any of these:
 {used}
+
+Currently trending in the Arab world (for INSPIRATION ONLY — these are NOT
+candidates themselves, they fail the novelty test by definition since they are
+already widely known right now; use them only to find a specific, niche angle
+connected to WHY something is currently visible, not to propose the trending
+subject itself):
+{trending}
 
 REJECTION TEST — a topic fails and must not be proposed if it is something a
 person would already know just from skimming the first paragraph of that
@@ -130,6 +142,15 @@ candidate topic below from 0-10 on two axes:
 - watchability: does this have enough concrete, visual, story-driven
   material to sustain 8 distinct sub-topics without padding/repetition?
   0 = thin, 10 = rich.
+- topical_relevance: does this candidate connect to something currently
+  visible/trending in the Arab world (see trending list below), via a niche
+  angle rather than the trending subject itself? 0 = no connection, 10 =
+  strong, well-chosen connection. This score is ADVISORY ONLY — it never
+  overrides novelty/watchability, it only breaks ties among candidates that
+  already clear the floor on those two axes.
+
+Currently trending (for topical_relevance scoring context only):
+{trending}
 
 REJECT (score novelty <= 3) anything resembling: {negatives}
 
@@ -138,7 +159,7 @@ Candidates:
 
 Respond with ONLY raw JSON, no markdown fences:
 {{"scored": [
-  {{"index": 0, "novelty": 0-10, "watchability": 0-10, "reason": "..."}},
+  {{"index": 0, "novelty": 0-10, "watchability": 0-10, "topical_relevance": 0-10, "reason": "..."}},
   ...
 ], "best_index": <int, the single best candidate index>}}
 """
@@ -173,6 +194,12 @@ def pick_best(candidates: list[dict], verdict: dict) -> int:
     best = verdict.get("best_index")
     if best in viable:
         return best
+    # Tiebreak among floor-clearing candidates: topical_relevance first (advisory
+    # only — it never rescues a candidate below the floor, see the `viable` filter
+    # above), falling back to the original novelty+watchability tiebreak when no
+    # candidate carries a topical_relevance score (older verdicts / empty trending).
+    if any("topical_relevance" in scored[i] for i in viable):
+        return max(viable, key=lambda i: scored[i].get("topical_relevance", 0))
     return max(viable, key=lambda i: scored[i]["novelty"] + scored[i]["watchability"])
 
 
@@ -183,10 +210,27 @@ def main() -> None:
     used = history["topics"]
     negatives = "; ".join(NEGATIVE_EXAMPLES)
 
+    # Trending is advisory-only inspiration (docs/improvement-plan.md §1) — this read
+    # is deliberately lenient (unlike STATE_FILE above): a missing/malformed
+    # trending.json just means fetch_trending.py didn't run or degraded to empty,
+    # never a reason to fail idea generation.
+    trending_path = WORK / "trending.json"
+    try:
+        trending = json.loads(trending_path.read_text(encoding="utf-8")) if trending_path.exists() else []
+        if not isinstance(trending, list):
+            trending = []
+    except (json.JSONDecodeError, OSError) as exc:
+        print(f"  trending.json unreadable, proceeding without it: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        trending = []
+    trending_titles = [t.get("title", "") for t in trending if isinstance(t, dict) and t.get("title")]
+    trending_str = "; ".join(trending_titles) if trending_titles else "(none available)"
+
     # Pass 1 — propose 5 candidates, grounded in web search, against an
     # explicit anti-cliché rubric and negative examples.
     candidates = validate_candidates(ask_claude_json(
-        CANDIDATE_PROMPT_TMPL.format(used=json.dumps(used, ensure_ascii=False), negatives=negatives),
+        CANDIDATE_PROMPT_TMPL.format(used=json.dumps(used, ensure_ascii=False),
+                                      negatives=negatives, trending=trending_str),
         allowed_tools="WebSearch,WebFetch",
     )["candidates"])
     print(f"Candidates proposed: {len(candidates)}")
@@ -195,7 +239,7 @@ def main() -> None:
     # reject. Splitting "generate" from "judge" into different calls avoids
     # the model being lenient on its own output in a single pass.
     verdict = ask_claude_json(CRITIC_PROMPT_TMPL.format(
-        negatives=negatives,
+        negatives=negatives, trending=trending_str,
         candidates=json.dumps(candidates, ensure_ascii=False, indent=2),
     ))
 
@@ -204,10 +248,12 @@ def main() -> None:
     idea = dict(candidates[chosen_idx])
     idea["novelty_score"] = scored[chosen_idx]["novelty"]
     idea["watchability_score"] = scored[chosen_idx]["watchability"]
+    idea["topical_relevance_score"] = scored[chosen_idx].get("topical_relevance", 0)
 
     (WORK / "idea.json").write_text(json.dumps(idea, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Idea selected: {idea['topic']} ({idea['country']}) "
-          f"[novelty={idea['novelty_score']}, watchability={idea['watchability_score']}]")
+          f"[novelty={idea['novelty_score']}, watchability={idea['watchability_score']}, "
+          f"topical_relevance={idea['topical_relevance_score']}]")
 
 
 def _self_check() -> None:
@@ -234,6 +280,28 @@ def _self_check() -> None:
         raise AssertionError("expected ValueError")
     except ValueError:
         pass
+
+    # topical_relevance breaks ties among floor-clearing candidates when best_index
+    # itself isn't viable (forces pick_best into the tiebreak branch)...
+    trend_verdict = {"scored": [{"index": 0, "novelty": 7, "watchability": 7, "topical_relevance": 1},
+                                {"index": 1, "novelty": 7, "watchability": 7, "topical_relevance": 9},
+                                {"index": 2, "novelty": 2, "watchability": 9, "topical_relevance": 10}],
+                      "best_index": 2}
+    # index 2 fails the novelty floor despite the highest topical_relevance -> must not win
+    assert pick_best(cands, trend_verdict) == 1
+    # ...and a high topical_relevance can never rescue a sub-floor candidate even when
+    # it's the ONLY scored candidate (no other viable option to fall back to either)
+    try:
+        pick_best(cands, {"scored": [{"index": 0, "novelty": 2, "watchability": 9,
+                                       "topical_relevance": 10}], "best_index": 0})
+        raise AssertionError("expected IdeaQualityError")
+    except IdeaQualityError:
+        pass
+    # missing topical_relevance on all candidates -> falls back to novelty+watchability
+    no_trend_verdict = {"scored": [{"index": 0, "novelty": 8, "watchability": 6},
+                                   {"index": 1, "novelty": 6, "watchability": 6}],
+                         "best_index": 5}  # out of range -> forces tiebreak branch
+    assert pick_best(cands, no_trend_verdict) == 0
     print("generate_idea self-check ok")
 
 
