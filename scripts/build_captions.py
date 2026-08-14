@@ -11,6 +11,9 @@ WORK = pathlib.Path("work")
 WORDS_PER_LINE = 10
 MAX_LINE_GAP = 0.8       # seconds of silence that force a new caption line
 
+CPS_REFERENCE = 20.0    # Szarkowska & Gerber-Morón (PLOS ONE): 20 cps tested clean,
+                         # no comprehension penalty — a spot-check reference, not a gate
+
 FONT_PATH = "assets/fonts/Cairo.ttf"
 FONTS_DIR = "assets/fonts"
 FONT_WEIGHT = "Bold"     # matches the Style's Bold=-1 flag — must match for width math
@@ -173,16 +176,35 @@ def build_lines(all_words: list[dict]) -> list[str]:
     return lines
 
 
+def chunk_cps(chunk: list[dict]) -> float:
+    """Characters-per-second for one caption chunk's displayed text — a diagnostic
+    number for the stage-7 spot-check, not a gate (see docs/improvement-plan.md §7:
+    20 cps tested clean in the eye-tracking research, it's not a ceiling to avoid)."""
+    duration = chunk[-1]["end"] - chunk[0]["start"]
+    if duration <= 0:
+        return 0.0
+    plain = " ".join(w["text"] for w in chunk)
+    return len(plain) / duration
+
+
 def main() -> None:
     timeline = json.loads((WORK / "timeline.json").read_text(encoding="utf-8"))
     all_words = [w for entry in timeline for w in entry["words"]]
     if not all_words:
         raise ValueError("timeline.json has no word timestamps — captions would be empty")
 
-    lines = build_lines(all_words)
+    chunks = group_words(all_words)
+    lines = [line for chunk in chunks for line in dialogue_lines(chunk)]
     (WORK / "captions.ass").write_text(ASS_HEADER + "\n".join(lines) + "\n", encoding="utf-8")
     print(f"Captions built: {len(all_words)} words across {len(lines)} events, "
           f"last word ends at {all_words[-1]['end']:.1f}s")
+
+    cps_values = [chunk_cps(c) for c in chunks]
+    over_floor = sum(1 for v in cps_values if v > CPS_REFERENCE)
+    print(f"cps diagnostic: avg={sum(cps_values) / len(cps_values):.1f}, "
+          f"max={max(cps_values):.1f}, {over_floor}/{len(chunks)} chunks exceed "
+          f"{CPS_REFERENCE:.0f} cps (for spot-check reference, not a failure — "
+          f"20 cps tested clean in the eye-tracking research)")
 
 
 def _self_check() -> None:
@@ -216,6 +238,12 @@ def _self_check() -> None:
     x1_b, _, x2_b, _ = boxes[1]
     assert x2_a > x2_b and x1_a > x1_b, "word 0 must sit to the right of word 1"
     assert abs((x1_a + CLIP_PAD) - (x2_b - CLIP_PAD)) < 0.01, "boxes must share a boundary"
+
+    # cps = displayed chars / duration; "ab cd" is 5 chars over 2.5s
+    cps_chunk = [{"text": "ab", "start": 0.0, "end": 1.0}, {"text": "cd", "start": 1.0, "end": 2.5}]
+    assert abs(chunk_cps(cps_chunk) - 5 / 2.5) < 1e-9
+    zero_duration = [{"text": "a", "start": 1.0, "end": 1.0}]
+    assert chunk_cps(zero_duration) == 0.0, "zero duration must not raise ZeroDivisionError"
     print("build_captions self-check ok")
 
 

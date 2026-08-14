@@ -7,8 +7,15 @@ set -Eeuo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 
+# Hold the machine awake for the whole run. launchd wakes it for StartCalendarInterval,
+# but nothing then stops normal idle sleep from re-suspending the script mid-run — on
+# 2026-08-14 that turned a ~20min run into 8+ hours of sleep/wake churn and left the
+# claude CLI calls hitting a not-yet-settled network/keychain state after wake, aborting
+# the run. -w $$ ties the assertion to this process, so it releases itself on exit.
+command -v caffeinate >/dev/null 2>&1 && caffeinate -i -w $$ &
+
 # --- Explicit environment (cron/launchd don't source your shell rc files) ---
-export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH="$HOME/.nvm/versions/node/v20.19.3/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 export PYTHONIOENCODING=utf-8          # Arabic in logs on a cp1252 console
 [ -f .env ] && { set -a; . ./.env; set +a; }   # NTFY_WEBHOOK_URL, PRIVACY_STATUS, ...
 
@@ -30,10 +37,20 @@ notify() {   # best-effort push; never let a notification failure mask the real 
 # `set -e` aborts before any trailing `if [ $? -ne 0 ]` could run, so failure
 # reporting has to hang off a trap instead.
 CURRENT_STEP="startup"
+
+# Only re-sleep when launchd woke the Mac unattended (no controlling tty) —
+# a manual terminal run shouldn't put the dev's machine to sleep out from under them.
+resleep() {
+    [ -t 1 ] && return 0
+    sleep 5   # let notify()'s curl call and the log write land before sleeping
+    command -v pmset >/dev/null 2>&1 && pmset sleepnow || true
+}
+
 on_failure() {
     local code=$?
     echo "=== FAILURE in ${CURRENT_STEP} (exit ${code}): $(date) ===" >> "$LOG"
     notify "Content pipeline FAILED at ${CURRENT_STEP} on $(hostname) — see $LOG"
+    resleep
     exit "$code"
 }
 trap on_failure ERR
@@ -51,6 +68,24 @@ run_step() {
     echo "--- $(date '+%T') DONE: $1 ---" >> "$LOG"
 }
 
+# Advisory-only step: its output enriches a later stage but is never required. It must
+# not abort the run even if the script crashes unexpectedly. fetch_trending.py is already
+# designed to exit 0 on any expected degradation (see its carve-out comment); this
+# wrapper is the orchestration-level belt-and-suspenders so an *unexpected* crash
+# (e.g. an import error) still can't take the pipeline down. Deliberately NOT under the
+# ERR trap: the `|| ...` makes the failure non-fatal and logs it loudly.
+run_step_optional() {
+    CURRENT_STEP="$1"
+    echo "--- $(date '+%T') START (optional): $1 ---" >> "$LOG"
+    # shellcheck disable=SC2086
+    if $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1; then
+        echo "--- $(date '+%T') DONE: $1 ---" >> "$LOG"
+    else
+        echo "--- $(date '+%T') WARN: optional step $1 failed (exit $?), continuing ---" >> "$LOG"
+        notify "Content pipeline: optional step $1 failed but run continues"
+    fi
+}
+
 run_ffmpeg() {
     CURRENT_STEP="$1"
     shift
@@ -59,8 +94,20 @@ run_ffmpeg() {
 
 echo "=== Pipeline run: $(date) ===" >> "$LOG"
 
+# Bounded wait for network after a Power Nap wake — Wi-Fi/DNS can take a few seconds
+# to settle, and that showed up as the claude CLI returning empty output on the first
+# call of the day. Doesn't fail the run itself either way; it just gives the network
+# a head start before the (already-retried) claude calls begin.
+CURRENT_STEP="network-wait"
+for i in $(seq 1 10); do
+    curl -fsS --max-time 3 https://api.anthropic.com >/dev/null 2>&1 && break
+    sleep 3
+done
+
+run_step_optional fetch_trending.py   # advisory trending signal for idea seeding; never fatal
 run_step generate_idea.py
 run_step generate_script.py
+run_step critique_script.py            # hard quality gate: ScriptQualityError aborts the run
 run_step synthesize_audio.py
 run_ffmpeg concat-audio -y -f concat -safe 0 -i work/audio_concat.txt -c copy work/voiceover.mp3
 run_step fetch_images.py
@@ -81,3 +128,4 @@ else
 fi
 
 echo "=== SUCCESS: $(date) ===" >> "$LOG"
+resleep

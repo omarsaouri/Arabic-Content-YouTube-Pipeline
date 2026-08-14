@@ -1,0 +1,188 @@
+"""Stage 0 (optional) — trending-grounded idea seeding: pull what Arabic-speaking
+readers/viewers are actually looking at right now, as advisory inspiration only.
+
+See docs/improvement-plan.md §1. This is NOT a required pipeline artifact — it feeds
+generate_idea.py's prompt as inspiration; the novelty floor still gates quality
+independently of whether this data is available.
+"""
+import datetime
+import json
+import pathlib
+import sys
+import time
+
+import requests
+import truststore
+
+# Trust the OS certificate store: this machine sits behind a TLS-intercepting
+# corporate proxy whose root CA is in the Windows store but not in certifi.
+truststore.inject_into_ssl()
+
+WORK = pathlib.Path("work")
+TOKEN_PATH = pathlib.Path("secrets/youtube_token.json")
+
+ATTEMPTS = 3          # bounded retries, per source — never a while-true loop
+BACKOFF = 3            # seconds, multiplied by attempt number
+UA = {"User-Agent": "arabic-content-pipeline/1.0 (personal YouTube automation)"}
+
+WIKI_TOP_N = 20
+YT_MAX_RESULTS = 15
+YT_REGIONS = ["EG", "SA", "AE", "MA", "JO"]
+
+NOISE_PREFIXES = ("Special:", "خاص:", "Portal:", "بوابة:", "Wikipedia:", "ويكيبيديا:")
+NOISE_EXACT = {"Main_Page", "الصفحة_الرئيسية"}
+
+
+def _is_noise(title: str) -> bool:
+    return title in NOISE_EXACT or title.startswith(NOISE_PREFIXES)
+
+
+def fetch_wikimedia_trending() -> list[dict]:
+    """Top Arabic Wikipedia articles from yesterday (today isn't aggregated yet)."""
+    yesterday = datetime.date.today() - datetime.timedelta(days=1)
+    url = (f"https://wikimedia.org/api/rest_v1/metrics/pageviews/top/ar.wikipedia.org/"
+           f"all-access/{yesterday.year}/{yesterday.month:02d}/{yesterday.day:02d}")
+
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            r = requests.get(url, headers=UA, timeout=20)
+            r.raise_for_status()
+            articles = r.json()["items"][0]["articles"]
+            break
+        except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
+            print(f"  wikimedia trending failed (attempt {attempt}/{ATTEMPTS}): "
+                  f"{type(exc).__name__}: {exc}", file=sys.stderr)
+            if attempt < ATTEMPTS:
+                time.sleep(BACKOFF * attempt)
+    else:
+        print("TRENDING: wikimedia source exhausted retries, yielding nothing", file=sys.stderr)
+        return []
+
+    out = []
+    for a in articles:
+        title = a.get("article", "")
+        if not title or _is_noise(title):
+            continue
+        out.append({"title": title.replace("_", " "), "source": "wikimedia"})
+        if len(out) >= WIKI_TOP_N:
+            break
+    return out
+
+
+def fetch_youtube_trending() -> list[dict]:
+    """Top trending YouTube titles per Arab region. Reuses upload_youtube's OAuth token."""
+    if not TOKEN_PATH.exists():
+        print(f"TRENDING: {TOKEN_PATH} absent, skipping YouTube trending source", file=sys.stderr)
+        return []
+
+    # Reuse the exact credential-loading pattern from upload_youtube.get_credentials()
+    # rather than importing it, to keep this stage's failure mode fully self-contained
+    # (this stage must never raise past its own function boundary).
+    try:
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        from googleapiclient.discovery import build
+        from googleapiclient.errors import HttpError
+
+        data = json.loads(TOKEN_PATH.read_text(encoding="utf-8"))
+        creds = Credentials(
+            token=None,
+            refresh_token=data["refresh_token"],
+            client_id=data["client_id"],
+            client_secret=data["client_secret"],
+            token_uri="https://oauth2.googleapis.com/token",
+        )
+        creds.refresh(Request())
+        youtube = build("youtube", "v3", credentials=creds)
+    except (OSError, ValueError, KeyError, ImportError) as exc:
+        print(f"TRENDING: YouTube credential setup failed: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return []
+
+    out = []
+    for region in YT_REGIONS:
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                resp = youtube.videos().list(
+                    part="snippet", chart="mostPopular",
+                    regionCode=region, maxResults=YT_MAX_RESULTS,
+                ).execute()
+                for item in resp.get("items", []):
+                    title = item.get("snippet", {}).get("title")
+                    if title:
+                        out.append({"title": title, "source": "youtube"})
+                break
+            except HttpError as exc:
+                print(f"  youtube trending [{region}] failed (attempt {attempt}/{ATTEMPTS}): "
+                      f"{exc.status_code} {exc.reason}", file=sys.stderr)
+                if attempt < ATTEMPTS:
+                    time.sleep(BACKOFF * attempt)
+        else:
+            print(f"TRENDING: youtube region {region} exhausted retries, skipping", file=sys.stderr)
+    return out
+
+
+def main() -> None:
+    WORK.mkdir(exist_ok=True)
+
+    # ponytail-noted carve-out (see CLAUDE.md constraint #6 and improvement-plan.md §1
+    # "The one deliberate exception"): trending data is advisory enrichment, not
+    # required content. Unlike a missing image or broken captions, an absent trending
+    # signal doesn't produce broken output — generate_idea.py's novelty/watchability
+    # floor gates quality independently of whether this ran. So each source degrades
+    # loudly-but-non-fatally, and this stage ALWAYS exits 0. This is a narrow, named
+    # exception — not a template for silent fallbacks elsewhere in the pipeline.
+    wiki_items = fetch_wikimedia_trending()
+    yt_items = fetch_youtube_trending()
+    trending = wiki_items + yt_items
+
+    if not trending:
+        print("TRENDING: both sources yielded nothing — proceeding with empty trending.json "
+              "(advisory only, not a pipeline failure)", file=sys.stderr)
+
+    (WORK / "trending.json").write_text(
+        json.dumps(trending, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Trending fetched: {len(wiki_items)} wikimedia, {len(yt_items)} youtube "
+          f"({len(trending)} total) -> work/trending.json")
+
+
+def _self_check() -> None:
+    """ponytail: exercise the noise filter and output shape without hitting the network."""
+    assert _is_noise("Main_Page")
+    assert _is_noise("الصفحة_الرئيسية")
+    assert _is_noise("Special:Search")
+    assert _is_noise("خاص:بحث")
+    assert _is_noise("Portal:Sports")
+    assert _is_noise("بوابة:رياضة")
+    assert _is_noise("Wikipedia:About")
+    assert _is_noise("ويكيبيديا:عن")
+    assert not _is_noise("جامعة_القاهرة")
+
+    fake_articles = [
+        {"article": "Main_Page"},
+        {"article": "Special:Search"},
+        {"article": "جامعة_القاهرة"},
+        {"article": "أحمد_زويل"},
+    ]
+    filtered = []
+    for a in fake_articles:
+        title = a["article"]
+        if not title or _is_noise(title):
+            continue
+        filtered.append({"title": title.replace("_", " "), "source": "wikimedia"})
+    assert filtered == [
+        {"title": "جامعة القاهرة", "source": "wikimedia"},
+        {"title": "أحمد زويل", "source": "wikimedia"},
+    ], filtered
+    for item in filtered:
+        assert set(item) == {"title", "source"}
+        assert item["source"] in {"wikimedia", "youtube"}
+
+    print("fetch_trending self-check ok")
+
+
+if __name__ == "__main__":
+    if "--self-check" in sys.argv:
+        _self_check()
+    else:
+        main()

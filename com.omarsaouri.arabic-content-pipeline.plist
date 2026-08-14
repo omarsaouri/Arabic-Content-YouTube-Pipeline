@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.omarsaouri.arabic-content-pipeline</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/run_pipeline.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline</string>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>2</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <!-- run_pipeline.sh writes its own logs/YYYY-MM-DD.log; these two catch anything
+         that happens before that (e.g. the script itself failing to start). -->
+    <key>StandardOutPath</key>
+    <string>/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/logs/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/logs/launchd.err.log</string>
+
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>
