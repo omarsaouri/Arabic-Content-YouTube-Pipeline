@@ -11,6 +11,11 @@ WORK = pathlib.Path("work")
 WORDS_PER_LINE = 10
 MAX_LINE_GAP = 0.8       # seconds of silence that force a new caption line
 
+# The intro clip is the opening static grid shot — the same frame upload_youtube.py
+# sets as the explicit custom thumbnail. Keeping it caption-free means the thumbnail
+# and the video's first seconds both show the clean grid, no burned-in text over it.
+NO_CAPTION_KEYS = {"intro"}
+
 CPS_REFERENCE = 20.0    # Szarkowska & Gerber-Morón (PLOS ONE): 20 cps tested clean,
                          # no comprehension penalty — a spot-check reference, not a gate
 
@@ -189,7 +194,8 @@ def chunk_cps(chunk: list[dict]) -> float:
 
 def main() -> None:
     timeline = json.loads((WORK / "timeline.json").read_text(encoding="utf-8"))
-    all_words = [w for entry in timeline for w in entry["words"]]
+    all_words = [w for entry in timeline if entry["key"] not in NO_CAPTION_KEYS
+                 for w in entry["words"]]
     if not all_words:
         raise ValueError("timeline.json has no word timestamps — captions would be empty")
 
@@ -219,6 +225,15 @@ def _self_check() -> None:
     # a long pause breaks the line early rather than spanning the silence
     paused = [{"text": "a", "start": 0.0, "end": 0.5}, {"text": "b", "start": 3.0, "end": 3.4}]
     assert [len(c) for c in group_words(paused)] == [1, 1]
+
+    # the opening grid shot (intro) stays caption-free — same filter main() applies
+    fake_timeline = [
+        {"key": "intro", "words": [{"text": "x", "start": 0.0, "end": 0.5}]},
+        {"key": "sub0", "words": [{"text": "y", "start": 1.0, "end": 1.5}]},
+    ]
+    filtered = [w for entry in fake_timeline if entry["key"] not in NO_CAPTION_KEYS
+                for w in entry["words"]]
+    assert filtered == [{"text": "y", "start": 1.0, "end": 1.5}], "intro words leaked into captions"
 
     chunk = [{"text": "a", "start": 10.0, "end": 10.4},
              {"text": "b", "start": 10.9, "end": 11.5}]

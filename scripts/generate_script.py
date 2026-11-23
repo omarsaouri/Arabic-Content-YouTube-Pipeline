@@ -6,6 +6,7 @@ import re
 import statistics
 import sys
 
+from config import CHANNEL_NAME
 from generate_idea import ask_claude_json  # single choke point for Claude calls
 
 WORK = pathlib.Path("work")
@@ -39,7 +40,6 @@ SCRIPT_GEN_ATTEMPTS = 3
 
 # §4 structural-variety choices, picked fresh per run (no seed — daily cron wants variety).
 REVEAL_SHAPES = ("chronological", "reveal-first")
-OUTRO_SHAPES = ("question", "declarative")
 
 PROMPT_TMPL = """
 Write a fluent Modern Standard Arabic (الفصحى) narration script for a YouTube
@@ -54,14 +54,15 @@ every time):
 - Subtopic #{twist_index} should carry the most surprising or reveal-like beat of the
   video — the fact most likely to make a viewer stop scrolling.
 - Overall structure: {structure_instruction}
-- Outro shape: {outro_instruction}
 
 Return ONLY raw JSON in exactly this shape, no markdown fences:
 {{
   "video_title": "short catchy Arabic YouTube title, <={title_max} characters",
   "description": "2-3 sentence Arabic YouTube description",
-  "intro": "15-25 second spoken narration (roughly 45-70 Arabic words) that
-            sets up the {n} sub-topics without listing them mechanically",
+  "intro": "15-25 second spoken narration (roughly 45-70 Arabic words). Open with a
+            brief, warm greeting to a returning viewer in the style of a popular
+            YouTube channel intro, naming the channel '{channel_name}', then set up
+            the {n} sub-topics without listing them mechanically",
   "subtopics": [
     {{"bubble_title": "2-3 word Arabic label for the on-screen bubble",
       "image_prompt_en": "short English phrase describing the visual for
@@ -71,7 +72,9 @@ Return ONLY raw JSON in exactly this shape, no markdown fences:
                     words), natural spoken register, vivid but factual"}},
     ... exactly {n} of these, one per sub-topic ...
   ],
-  "outro": "10-15 second closing narration (roughly 30-45 Arabic words)"
+  "outro": "10-15 second closing narration (roughly 30-45 Arabic words). Must end on
+           one simple, concrete question directly about this video's story subject,
+           explicitly inviting the viewer to answer in the comments"
 }}
 
 Use natural spoken MSA, no overly literary/written register.
@@ -108,7 +111,6 @@ def choose_structural_features() -> dict:
     return {
         "twist_index": random.randint(1, N_SUBTOPICS),
         "structure": random.choice(REVEAL_SHAPES),
-        "outro_shape": random.choice(OUTRO_SHAPES),
     }
 
 
@@ -181,25 +183,19 @@ def main() -> None:
     for attempt in range(1, SCRIPT_GEN_ATTEMPTS + 1):
         features = choose_structural_features()
         print(f"Structural features (attempt {attempt}/{SCRIPT_GEN_ATTEMPTS}): "
-              f"twist_index={features['twist_index']}, structure={features['structure']}, "
-              f"outro_shape={features['outro_shape']}")
+              f"twist_index={features['twist_index']}, structure={features['structure']}")
         structure_instruction = (
             "state the most surprising fact early (reveal-first), then unpack how it "
             "came to be across the remaining subtopics"
             if features["structure"] == "reveal-first"
             else "tell it in strict chronological order"
         )
-        outro_instruction = (
-            "close on an open question that leaves the viewer thinking"
-            if features["outro_shape"] == "question"
-            else "close on a declarative statement, not a question"
-        )
         prompt = PROMPT_TMPL.format(
             country=idea["country"], topic=idea["topic"],
             anchor=idea.get("specific_anchor", ""), n=N_SUBTOPICS, title_max=TITLE_MAX_CHARS,
             twist_index=features["twist_index"],
             structure_instruction=structure_instruction,
-            outro_instruction=outro_instruction,
+            channel_name=CHANNEL_NAME,
         )
         try:
             script = validate_script(ask_claude_json(prompt))
@@ -260,7 +256,6 @@ def _self_check() -> None:
         features = choose_structural_features()
         assert 1 <= features["twist_index"] <= N_SUBTOPICS
         assert features["structure"] in REVEAL_SHAPES
-        assert features["outro_shape"] in OUTRO_SHAPES
 
     print("generate_script self-check ok")
 

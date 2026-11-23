@@ -10,6 +10,8 @@ import requests
 import truststore
 from PIL import Image, UnidentifiedImageError
 
+from config import POLLINATIONS_MIN_INTERVAL
+
 # Trust the OS certificate store: this machine sits behind a TLS-intercepting
 # corporate proxy whose root CA is in the Windows store but not in certifi.
 truststore.inject_into_ssl()
@@ -19,7 +21,6 @@ IMG_DIR = WORK / "images"
 
 MIN_PIXELS = 400             # below this the bubble is mush once zoomed to 1.9x
 ATTEMPTS = 3                 # bounded retries, per source
-BACKOFF = 3                  # seconds, multiplied by attempt number
 # Wikimedia asks for a descriptive UA; anonymous requests get throttled or blocked.
 UA = {"User-Agent": "arabic-content-pipeline/1.0 (personal YouTube automation)"}
 
@@ -72,12 +73,27 @@ def try_wikimedia(query: str, out_path: pathlib.Path) -> bool:
     return False
 
 
+_last_pollinations_call = 0.0
+
+
+def pollinations_wait() -> None:
+    """Block until POLLINATIONS_MIN_INTERVAL has passed since the last request, so every
+    attempt (including retries) stays under the free tier's per-IP rate limit."""
+    global _last_pollinations_call
+    delay = _last_pollinations_call + POLLINATIONS_MIN_INTERVAL - time.monotonic()
+    if delay > 0:
+        print(f"  pollinations: waiting {delay:.0f}s (free-tier rate limit)", file=sys.stderr)
+        time.sleep(delay)
+    _last_pollinations_call = time.monotonic()
+
+
 def gen_pollinations(prompt: str, out_path: pathlib.Path, seed: int) -> None:
     """Fallback image generation. Raises if it cannot produce a usable image —
     a missing bubble fails the run rather than shipping as a placeholder."""
     url = (f"https://image.pollinations.ai/prompt/{urllib.parse.quote(prompt)}"
            f"?width=800&height=800&seed={seed}&nologo=true")
     for attempt in range(1, ATTEMPTS + 1):
+        pollinations_wait()
         try:
             r = requests.get(url, headers=UA, timeout=120)
             r.raise_for_status()
@@ -88,8 +104,6 @@ def gen_pollinations(prompt: str, out_path: pathlib.Path, seed: int) -> None:
         except (requests.RequestException, RuntimeError) as exc:
             print(f"  pollinations failed (attempt {attempt}/{ATTEMPTS}): "
                   f"{type(exc).__name__}: {exc}", file=sys.stderr)
-            if attempt < ATTEMPTS:
-                time.sleep(BACKOFF * attempt)
     raise RuntimeError(f"could not obtain an image for {out_path.name} from either source")
 
 

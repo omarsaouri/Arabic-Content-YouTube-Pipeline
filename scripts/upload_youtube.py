@@ -24,6 +24,7 @@ PRIVACY_STATUS = os.environ.get("PRIVACY_STATUS", "private")
 ALLOWED_PRIVACY = {"private", "unlisted", "public"}
 CATEGORY_ID = "27"        # Education
 UPLOAD_COST_UNITS = 1600  # of the 10,000/day free quota
+THUMBNAIL_PATH = WORK / "grid.png"   # the clean, caption-free opening grid shot
 
 
 def get_credentials() -> Credentials:
@@ -87,6 +88,30 @@ def main() -> None:
     print(f"Uploaded: https://youtu.be/{response['id']} "
           f"[{body['status']['privacyStatus']}] {script['video_title']}")
     (WORK / "upload_result.json").write_text(json.dumps(response, indent=2), encoding="utf-8")
+    set_thumbnail(youtube, response["id"])
+
+
+def set_thumbnail(youtube, video_id: str) -> None:
+    """Explicit custom thumbnail = the opening grid shot, so the thumbnail is always
+    that first screen rather than whatever frame YouTube auto-picks.
+
+    thumbnails.set requires a phone-verified channel; if that hasn't been done, this
+    call 403s. This is a deliberate, named non-fatal carve-out (same shape as
+    fetch_trending.py's) rather than a general fallback: the upload itself already
+    succeeded, YouTube still shows some thumbnail without this, so log loud and move
+    on rather than discarding an otherwise-successful publish over a cosmetic extra.
+    """
+    if not THUMBNAIL_PATH.exists():
+        print(f"  skipping thumbnail: {THUMBNAIL_PATH} missing", file=sys.stderr)
+        return
+    try:
+        youtube.thumbnails().set(
+            videoId=video_id, media_body=MediaFileUpload(str(THUMBNAIL_PATH))).execute()
+        print(f"  custom thumbnail set from {THUMBNAIL_PATH}")
+    except HttpError as exc:
+        print(f"  WARNING: could not set custom thumbnail ({exc.status_code}: {exc.reason}) — "
+              "channel likely needs phone verification at youtube.com/verify; "
+              "video published without a custom thumbnail", file=sys.stderr)
 
 
 def _self_check() -> None:
@@ -99,6 +124,14 @@ def _self_check() -> None:
         "public must come from the environment, never from the code default"
     assert build_body(script, idea, "private")["status"]["privacyStatus"] == "private"
     assert build_body(script, idea, "unlisted")["status"]["privacyStatus"] == "unlisted"
+
+    global THUMBNAIL_PATH
+    orig_thumb = THUMBNAIL_PATH
+    THUMBNAIL_PATH = WORK / "_no_such_thumbnail.png"
+    try:
+        set_thumbnail(None, "fake-id")   # must skip quietly, never touch `youtube`
+    finally:
+        THUMBNAIL_PATH = orig_thumb
     for bad in ("Public", "", "everyone", None):
         try:
             build_body(script, idea, bad)

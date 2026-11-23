@@ -566,6 +566,14 @@ Concatenate the video-only track:
 ffmpeg -y -f concat -safe 0 -i work/video_concat.txt -c copy work/video_timeline.mp4
 ```
 
+### 7.2.1 Channel greeting, mid-video reminder, comment-CTA outro (TRK-147)
+
+Three small additions layered onto the intro/outro/subtopic scaffolding above, all channel-branding rather than per-topic content:
+
+- **Intro greeting.** `generate_script.py`'s prompt now asks Claude to open the `intro` narration with a brief, warm greeting in the style of a popular YouTube channel intro, naming the channel (`CHANNEL_NAME`, now centralized in `scripts/config.py` and shared with `generate_channel_branding.py` rather than duplicated). No visual change — intro stays on the static full grid like every other intro/outro segment.
+- **Mid-video subscribe/like reminder.** A small top-right badge — generated once as a static PNG (`branding/reminder_overlay.png`, Pillow-only, no Pollinations call) by `generate_channel_branding.py` — is composited by `build_zoom_clips.py` onto subtopic #4's clip (`sub3`, the 4th of 8), fading in ~2s into that clip, holding ~3s, then fading out. It's a silent visual only: no new narration, no new timeline segment, no caption changes. Because it's a one-time asset reused every day, the daily pipeline never depends on a network call to show it.
+- **Comment-CTA outro.** The old `outro_shape` random toggle (question vs. declarative) is gone. Every outro now unconditionally ends on one simple, concrete question about that video's specific story subject, explicitly inviting the viewer to answer in the comments.
+
 ### 7.3 Build the animated karaoke captions (.ass)
 
 Words are grouped into short on-screen lines (~5 words), each word highlighted in sequence as it's spoken — the standard "viral captions" look. Uses the absolute word timestamps from `timeline.json` directly, so it's already synced to the concatenated audio with no further alignment needed.

@@ -1,14 +1,14 @@
 """One-time human step — generates channel branding assets (avatar, banner, About
-description, keywords) for "أرض الحكايات" into branding/. Not part of run_pipeline.sh:
-these are channel-level assets set once via YouTube Studio, not per-video output.
+description, keywords, mid-video subscribe/like reminder badge) for "أرض الحكايات"
+into branding/. Not part of run_pipeline.sh: these are channel-level assets set once
+(via YouTube Studio, or reused daily as a static overlay), not per-video output.
 
 Uses Pollinations.ai (free, keyless — same service fetch_images.py falls back to) for
-the artwork, then overlays the Arabic channel name on the banner with Pillow/libraqm,
-the same reliable approach build_grid.py uses for bubble titles.
+the artwork, then overlays Arabic text on top with Pillow/libraqm, the same reliable
+approach build_grid.py uses for bubble titles.
 """
 import pathlib
 import sys
-import time
 import urllib.parse
 from io import BytesIO
 
@@ -16,20 +16,27 @@ import requests
 import truststore
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
+from config import CHANNEL_NAME
+from fetch_images import pollinations_wait
+
 truststore.inject_into_ssl()
 
 OUT_DIR = pathlib.Path("branding")
 FONT_PATH = "assets/fonts/Cairo.ttf"
 UA = {"User-Agent": "arabic-content-pipeline/1.0 (personal YouTube automation)"}
 ATTEMPTS = 3
-BACKOFF = 3
 
 AVATAR_SIZE = 800   # YouTube profile picture: square, recommended 800x800
 BANNER_W, BANNER_H = 2560, 1440          # YouTube channel art canvas
 SAFE_W, SAFE_H = 1546, 423               # centered region visible on every device
 
-CHANNEL_NAME = "أرض الحكايات"
 TAGLINE = "حكايات من الوطن العربي"
+
+# Mid-video subscribe/like reminder badge — composited by build_zoom_clips.py onto
+# subtopic #4 (sub3) of every video. Generated once here, reused daily as a static
+# overlay so the pipeline never depends on a network call to show it.
+REMINDER_TEXT = "اشترك واضغط لايك"
+REMINDER_W, REMINDER_H = 640, 150
 
 AVATAR_PROMPT = (
     "flat design app icon, dribbble icon design, simple crescent moon and three sand "
@@ -67,6 +74,7 @@ def gen_pollinations(prompt: str, width: int, height: int, seed: int) -> Image.I
     url = (f"https://image.pollinations.ai/prompt/{urllib.parse.quote(prompt)}"
            f"?width={width}&height={height}&seed={seed}&nologo=true")
     for attempt in range(1, ATTEMPTS + 1):
+        pollinations_wait()
         try:
             r = requests.get(url, headers=UA, timeout=180)
             r.raise_for_status()
@@ -75,8 +83,6 @@ def gen_pollinations(prompt: str, width: int, height: int, seed: int) -> Image.I
         except (requests.RequestException, UnidentifiedImageError, OSError) as exc:
             print(f"  pollinations failed (attempt {attempt}/{ATTEMPTS}): "
                   f"{type(exc).__name__}: {exc}", file=sys.stderr)
-            if attempt < ATTEMPTS:
-                time.sleep(BACKOFF * attempt)
     raise RuntimeError(f"could not generate an image for prompt: {prompt[:60]}...")
 
 
@@ -109,6 +115,19 @@ def build_banner(bg: Image.Image) -> Image.Image:
     return canvas.convert("RGB")
 
 
+def build_reminder_overlay() -> Image.Image:
+    """Small rounded badge, transparent background, for ffmpeg to overlay on top of a
+    video clip — pure Pillow, no Pollinations call needed for a plain text badge."""
+    canvas = Image.new("RGBA", (REMINDER_W, REMINDER_H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    draw.rounded_rectangle((0, 0, REMINDER_W, REMINDER_H), radius=28, fill=(12, 12, 16, 210))
+    font = load_font(52)
+    draw.text((REMINDER_W // 2, REMINDER_H // 2), REMINDER_TEXT, font=font,
+              fill=(255, 215, 0), anchor="mm", direction="rtl",
+              stroke_width=2, stroke_fill=(12, 12, 16))
+    return canvas
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -125,8 +144,13 @@ def main() -> None:
     (OUT_DIR / "description.txt").write_text(DESCRIPTION, encoding="utf-8")
     (OUT_DIR / "keywords.txt").write_text(", ".join(KEYWORDS), encoding="utf-8")
 
+    print("Generating reminder overlay badge...")
+    reminder = build_reminder_overlay()
+    reminder.save(OUT_DIR / "reminder_overlay.png")
+
     print(f"Done: {OUT_DIR}/avatar.png ({avatar.size[0]}x{avatar.size[1]}), "
           f"{OUT_DIR}/banner.png ({banner.size[0]}x{banner.size[1]}), "
+          f"{OUT_DIR}/reminder_overlay.png ({reminder.size[0]}x{reminder.size[1]}), "
           f"description.txt, keywords.txt")
 
 

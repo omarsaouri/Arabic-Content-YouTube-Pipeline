@@ -7,12 +7,32 @@ set -Eeuo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 
+# LOG has to exist before the disablesleep call below can log to it.
+DATE_TAG="$(date +%F)"
+LOG="logs/${DATE_TAG}.log"
+mkdir -p logs state
+rm -rf work && mkdir -p work          # fresh scratch space, no stale files from a failed run
+
 # Hold the machine awake for the whole run. launchd wakes it for StartCalendarInterval,
 # but nothing then stops normal idle sleep from re-suspending the script mid-run — on
 # 2026-08-14 that turned a ~20min run into 8+ hours of sleep/wake churn and left the
 # claude CLI calls hitting a not-yet-settled network/keychain state after wake, aborting
 # the run. -w $$ ties the assertion to this process, so it releases itself on exit.
-command -v caffeinate >/dev/null 2>&1 && caffeinate -i -w $$ &
+# -i/-d/-m/-s cover idle/display/disk/system sleep, but on a laptop with the lid closed
+# none of that matters: macOS forces clamshell sleep on lid-close regardless of any
+# caffeinate assertion unless an external display is attached. That's confirmed to be
+# what was happening every night from 2026-10-19 on — multi-hour gaps between log lines
+# that should be seconds apart. `pmset disablesleep` is the one documented override;
+# it needs root, hence the scoped NOPASSWD sudoers rule for exactly this command
+# (/etc/sudoers.d/arabic-content-pipeline). `-n` fails loud instead of hanging on a
+# password prompt that will never come if that rule is ever missing.
+command -v caffeinate >/dev/null 2>&1 && caffeinate -i -d -m -s -w $$ &
+sudo -n pmset -a disablesleep 1 >>"$LOG" 2>&1 \
+    || echo "WARN: could not disable lid-close sleep (sudoers rule missing?) — run may stall if the lid is closed" >> "$LOG"
+
+restore_sleep() {   # always undo disablesleep — independent of whether we also force-sleep below
+    sudo -n pmset -a disablesleep 0 >>"$LOG" 2>&1 || true
+}
 
 # --- Explicit environment (cron/launchd don't source your shell rc files) ---
 export PATH="$HOME/.nvm/versions/node/v20.19.3/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
@@ -23,11 +43,6 @@ export PYTHONIOENCODING=utf-8          # Arabic in logs on a cp1252 console
 PYTHON="$PROJECT_DIR/.venv/bin/python"
 [ -x "$PYTHON" ] || PYTHON="$PROJECT_DIR/.venv/Scripts/python.exe"   # Windows layout
 [ -x "$PYTHON" ] || PYTHON="$(command -v python3 || command -v python)"
-
-DATE_TAG="$(date +%F)"
-LOG="logs/${DATE_TAG}.log"
-mkdir -p logs state
-rm -rf work && mkdir -p work          # fresh scratch space, no stale files from a failed run
 
 notify() {   # best-effort push; never let a notification failure mask the real status
     [ -n "${NTFY_WEBHOOK_URL:-}" ] || return 0
@@ -50,6 +65,7 @@ on_failure() {
     local code=$?
     echo "=== FAILURE in ${CURRENT_STEP} (exit ${code}): $(date) ===" >> "$LOG"
     notify "Content pipeline FAILED at ${CURRENT_STEP} on $(hostname) — see $LOG"
+    restore_sleep
     resleep
     exit "$code"
 }
@@ -128,4 +144,5 @@ else
 fi
 
 echo "=== SUCCESS: $(date) ===" >> "$LOG"
+restore_sleep
 resleep

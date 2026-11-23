@@ -13,6 +13,16 @@ MAX_ZOOM = 1.9
 EASE_FRAMES = 20   # ~0.67s ease in/out at 30fps
 ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
 
+# Mid-video subscribe/like reminder — a brief top-right badge composited onto subtopic
+# #4's clip (sub3, 4th of 8), generated once by generate_channel_branding.py and reused
+# daily as a static overlay.
+REMINDER_KEY = "sub3"
+REMINDER_PATH = pathlib.Path("branding/reminder_overlay.png")
+REMINDER_DELAY = 2.0    # seconds into the clip before the badge starts fading in
+REMINDER_HOLD = 3.0     # seconds fully visible
+REMINDER_FADE = 0.4     # seconds each of fade-in and fade-out
+REMINDER_MARGIN = 40    # px from the top/right edge
+
 
 def zoompan_expr(cx: int, cy: int, n_frames: int) -> tuple[str, str, str]:
     """(zoom, x, y) expressions for a zoompan that eases in to a close-up centred on
@@ -70,6 +80,35 @@ def build_zoom_clip(duration: float, key: str, cx: int, cy: int) -> pathlib.Path
     return out
 
 
+def add_reminder_overlay(clip_path: pathlib.Path, duration: float) -> None:
+    """Composite the subscribe/like badge onto an existing clip in place: fade in,
+    hold, fade out, timed relative to that clip's own start (not the video timeline).
+
+    Bounds the output with an explicit `-t {duration}` rather than `-shortest`: the
+    badge input is an infinitely-looped image (`-loop 1`), and `-shortest` does not
+    reliably terminate encoding at the main input's EOF once both streams are merged
+    through a filter_complex — it ran unbounded past 6+ hours of "6-second" output in
+    testing.
+    """
+    if not REMINDER_PATH.exists():
+        raise FileNotFoundError(
+            f"missing {REMINDER_PATH} — run scripts/generate_channel_branding.py once")
+    fade_out_start = REMINDER_DELAY + REMINDER_FADE + REMINDER_HOLD
+    fade_out_end = fade_out_start + REMINDER_FADE
+    filter_complex = (
+        f"[1:v]format=rgba,"
+        f"fade=t=in:st={REMINDER_DELAY}:d={REMINDER_FADE}:alpha=1,"
+        f"fade=t=out:st={fade_out_start}:d={REMINDER_FADE}:alpha=1[badge];"
+        f"[0:v][badge]overlay=W-w-{REMINDER_MARGIN}:{REMINDER_MARGIN}:"
+        f"enable='between(t,{REMINDER_DELAY},{fade_out_end})'[outv]"
+    )
+    tmp = clip_path.with_suffix(".tmp.mp4")
+    _run(["ffmpeg", "-y", "-i", str(clip_path), "-loop", "1", "-i", str(REMINDER_PATH),
+          "-filter_complex", filter_complex, "-map", "[outv]", "-t", f"{duration:.3f}",
+          *ENCODE, str(tmp)])
+    tmp.replace(clip_path)
+
+
 def main() -> None:
     CLIPS_DIR.mkdir(parents=True, exist_ok=True)
     timeline = json.loads((WORK / "timeline.json").read_text(encoding="utf-8"))
@@ -82,6 +121,9 @@ def main() -> None:
             pos = positions[key.removeprefix("sub")]
             out = build_zoom_clip(duration, key, pos["cx"], pos["cy"])
             print(f"  {key}: zoom -> ({pos['cx']},{pos['cy']}) for {duration:.2f}s")
+            if key == REMINDER_KEY:
+                add_reminder_overlay(out, duration)
+                print(f"  {key}: composited subscribe/like reminder overlay")
         else:  # intro / outro stay on the full grid
             out = build_static_clip(duration, key)
             print(f"  {key}: static for {duration:.2f}s")
@@ -146,8 +188,45 @@ def _self_check() -> None:
     print("build_zoom_clips self-check ok (zoom target verified on bubbles 0, 5, 7)")
 
 
+def _self_check_reminder() -> None:
+    """ponytail: verifies the badge is actually absent before its window, visible
+    during the hold, and gone after — fade-timing math is easy to get off by a
+    second and invisible until someone scrubs the render by hand."""
+    global REMINDER_PATH
+    from PIL import Image, ImageDraw
+
+    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    badge_path = CLIPS_DIR / "selfcheck_badge.png"
+    badge = Image.new("RGBA", (200, 100), (0, 0, 0, 0))
+    ImageDraw.Draw(badge).rectangle((0, 0, 200, 100), fill=(255, 0, 0, 255))
+    badge.save(badge_path)
+
+    orig_path = REMINDER_PATH
+    REMINDER_PATH = badge_path
+    clip = CLIPS_DIR / "selfcheck_reminder.mp4"
+    try:
+        _run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s={CANVAS_W}x{CANVAS_H}:d=6",
+              *ENCODE, str(clip)])
+        add_reminder_overlay(clip, 6.0)
+        px, py = CANVAS_W - REMINDER_MARGIN - 20, REMINDER_MARGIN + 20
+        for t, expect_visible in [(1.0, False), (REMINDER_DELAY + REMINDER_FADE + 0.5, True), (5.8, False)]:
+            frame = CLIPS_DIR / f"selfcheck_reminder_{t}.png"
+            _run(["ffmpeg", "-y", "-ss", str(t), "-i", str(clip), "-frames:v", "1", str(frame)])
+            got = Image.open(frame).convert("RGB").getpixel((px, py))
+            is_red = got[0] > 180 and got[1] < 80 and got[2] < 80
+            assert is_red == expect_visible, (
+                f"t={t}: badge visible={is_red}, expected {expect_visible}, pixel={got}")
+            frame.unlink()
+    finally:
+        REMINDER_PATH = orig_path
+        clip.unlink(missing_ok=True)
+        badge_path.unlink(missing_ok=True)
+    print("build_zoom_clips reminder-overlay self-check ok")
+
+
 if __name__ == "__main__":
     if "--self-check" in sys.argv:
         _self_check()
+        _self_check_reminder()
     else:
         main()
