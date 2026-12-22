@@ -48,6 +48,7 @@ def main() -> None:
     group.add_argument("--resume", help="finish an exported job without regenerating")
     group.add_argument("--continue-visual", help="render a prepared job after its licensed visual plan is supplied")
     group.add_argument("--prepare-only", action="store_true", help="stop after narration and await reviewed visuals")
+    group.add_argument("--fresh-job", help="start one explicitly named new job (private trial)")
     args = parser.parse_args()
     try:
         fd = acquire()
@@ -73,6 +74,14 @@ def main() -> None:
             for name in ("timeline.json", "voiceover.mp3", "script.json"):
                 if not (job / name).is_file():
                     sys.exit(f"Visual continuation requires {name}")
+    elif args.fresh_job is not None:
+        if not re.fullmatch(r"private-[0-9a-f]{32}", args.fresh_job):
+            sys.exit("Invalid fresh private job name")
+        JOBS.mkdir(exist_ok=True)
+        if JOBS.is_symlink():
+            sys.exit("Invalid jobs directory")
+        job = JOBS / args.fresh_job
+        job.mkdir(mode=0o700)  # exclusive: a retry never overwrites a prior attempt
     else:
         JOBS.mkdir(exist_ok=True)
         if JOBS.is_symlink():

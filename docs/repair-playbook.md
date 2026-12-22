@@ -116,6 +116,15 @@ marked as examples.
 - Cause: the previous launcher and doctor treated every TOOLCHAIN value as a prefix, including an already supplied `bin` directory, and restricted it to the worktree.
 - Fix: normalize one trailing `/bin`, select the shared project prefix first, and use a local worktree prefix only when shared Python is inaccessible. Keep accepted paths exact.
 - Check: `TOOLCHAIN="$PROJECT_ROOT/.toolchain/bin" ./scripts/doctor.sh --offline` reports the shared Python, pip, ffmpeg and ffprobe paths with one `/bin` and exits zero.
+- Follow-up cause: worktree-relative `../..` on master selected a prefix outside
+  the project. `scripts/toolchain.sh` now resolves master to itself and a nested
+  worktree to the repository root. Doctor, launcher and private wrapper source
+  the same resolver; the wrapper's project Python persists the trial ID.
+- Follow-up check: isolated clean-master launcher tests pass with a project
+  Python and preserve one trial ID through interruptions and reruns.
+- Setup check: `TOOLCHAIN="$PROJECT_ROOT/.toolchain/bin" ./scripts/setup.sh`
+  in a worktree validates the shared prefix without pip writes. When the
+  shared Python is inaccessible, setup builds a local prefix and runs doctor.
 
 ## Shared pip version drift (observed, 22 Dec 2026)
 

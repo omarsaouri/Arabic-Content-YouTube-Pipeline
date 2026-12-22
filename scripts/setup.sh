@@ -2,12 +2,22 @@
 set -Eeuo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TOOLCHAIN="${TOOLCHAIN:-$PROJECT_DIR/.toolchain}"
+source "$PROJECT_DIR/scripts/toolchain.sh"
+if [ "$PROJECT_DIR" != "$PROJECT_ROOT" ] && [ "$TOOLCHAIN" = "$SHARED_TOOLCHAIN" ] \
+        && [ -x "$TOOLCHAIN/bin/python" ]; then
+    "$PROJECT_DIR/scripts/doctor.sh" --offline
+    exit 0
+fi
+# Bootstrap only a local prefix if the shared one is inaccessible; never
+# install packages into a prefix another worktree may be using.
+if [ ! -x "$TOOLCHAIN/bin/python" ]; then
+    TOOLCHAIN="$PROJECT_DIR/.toolchain"
+fi
 BOOTSTRAP="$PROJECT_DIR/.toolchain-bootstrap"
 MAMBA="$BOOTSTRAP/bin/micromamba"
 
 case "$TOOLCHAIN" in
-    "$PROJECT_DIR"/.toolchain|"$PROJECT_DIR"/.toolchain/*) ;;
+    "$PROJECT_DIR"/.toolchain) ;;
     *) echo "FAIL: TOOLCHAIN must be inside this worktree's .toolchain" >&2; exit 2 ;;
 esac
 if [ ! -x "$MAMBA" ]; then

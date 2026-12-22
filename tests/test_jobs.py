@@ -17,7 +17,7 @@ class Jobs(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         for d in ("scripts", "logs", "work", "bin"):
             (self.root / d).mkdir()
-        for f in ("jobs.py", "config.py", "stages.sh", "prepared_inputs.py"):
+        for f in ("jobs.py", "config.py", "stages.sh", "prepared_inputs.py", "toolchain.sh"):
             shutil.copy(Path("scripts") / f, self.root / "scripts")
         for f in ("date", "seq", "openssl"):
             (self.root / "bin" / f).symlink_to(shutil.which(f))

@@ -27,6 +27,8 @@ UA = {"User-Agent": "ArabicContentPipeline/1.0 (licensed private documentary; co
 MAX_BYTES = 12_000_000
 STOP = {"a", "an", "and", "the", "of", "in", "at", "from", "for", "with", "on", "photo",
         "photograph", "image", "picture", "view", "scene", "historical", "old", "ancient", "aerial"}
+GENERIC = STOP | {"flood", "flooded", "street", "fortress", "castle", "landmark", "city",
+                  "river", "market", "building", "ruins", "desert", "historic"}
 UNSAFE = {"prophet", "muhammad", "mohammed", "companion", "sahaba", "ai-generated",
           "midjourney", "stable diffusion", "illustration", "cartoon", "painting", "drawing"}
 LICENSE_URLS = {
@@ -68,7 +70,18 @@ def terms(prompt: str) -> list[str]:
     return result[:6]
 
 
-def candidate(page: dict, wanted: list[str]) -> tuple[str, dict] | None:
+def named_evidence(prompt: str) -> tuple[list[str], set[str]]:
+    places = [word.casefold() for word in re.findall(r"\b[A-Z][A-Za-z0-9-]*\b", prompt)
+              if word.casefold() not in GENERIC]
+    years = set(re.findall(r"\b(?:18|19|20)\d{2}\b", prompt))
+    places = list(dict.fromkeys(places))
+    if not places:
+        raise ValueError("Visual prompt needs a named place for archive matching")
+    return places, years
+
+
+def candidate(page: dict, wanted: list[str], places: list[str],
+              years: set[str]) -> tuple[str, dict] | None:
     info = (page.get("imageinfo") or [{}])[0]
     if info.get("mime") not in ("image/jpeg", "image/png"):
         return None
@@ -83,7 +96,16 @@ def candidate(page: dict, wanted: list[str]) -> tuple[str, dict] | None:
             or any(term in text for term in UNSAFE)):
         return None
     matched = [word for word in wanted if re.search(rf"\b{re.escape(word)}\b", text)]
-    if len(matched) < 2 or wanted[0] not in matched:
+    found_years = set(re.findall(r"\b(?:18|19|20)\d{2}\b", text))
+    named_locations = {name.casefold() for name in re.findall(
+        r"\b(?:in|at|near)\s+(?:the\s+)?([A-Za-z][A-Za-z0-9-]*)\b",
+        f"{title} {description}", flags=re.IGNORECASE)
+        if name.casefold() not in GENERIC}
+    if (len(matched) < 2 or wanted[0] not in matched
+            or any(not re.search(rf"\b{re.escape(place)}\b", text) for place in places)
+            or (years and not years.issubset(found_years))
+            or found_years - years
+            or named_locations - set(places)):
         return None
     url = info.get("descriptionurl", "")
     image_url = info.get("thumburl") or info.get("url", "")
@@ -101,6 +123,7 @@ def candidate(page: dict, wanted: list[str]) -> tuple[str, dict] | None:
 
 def search(prompt: str, session: requests.Session) -> list[tuple[str, dict]]:
     wanted = terms(prompt)
+    places, years = named_evidence(prompt)
     response = session.get(API, params={"action": "query", "format": "json", "generator": "search",
                                        "gsrsearch": " ".join(wanted[:4]) + " filetype:bitmap",
                                        "gsrnamespace": 6, "gsrlimit": 50, "prop": "imageinfo",
@@ -109,7 +132,7 @@ def search(prompt: str, session: requests.Session) -> list[tuple[str, dict]]:
     response.raise_for_status()
     pages = response.json().get("query", {}).get("pages", {})
     found = [item for page in sorted(pages.values(), key=lambda p: p.get("title", ""))
-             if (item := candidate(page, wanted))]
+             if (item := candidate(page, wanted, places, years))]
     return found
 
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# One explicit, private Mac trial. Run only after this tested branch is on master.
+# One explicit private Mac trial. A rerun always uses the same persisted job.
 set -Eeuo pipefail
+umask 077
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 if [ "$(git branch --show-current)" != master ] || ! git diff --quiet || ! git diff --cached --quiet; then
@@ -11,26 +12,31 @@ if [ "${PRIVACY_STATUS:-private}" != private ] || [ "${SKIP_UPLOAD:-0}" != 0 ]; 
     echo 'FAIL: private trial requires private visibility and upload enabled' >&2
     exit 2
 fi
-mkdir -p state
+source "$PROJECT_DIR/scripts/toolchain.sh"
+export PATH="$TOOLCHAIN/bin:$HOME/.nvm/versions/node/v24.24.0/bin:/usr/bin:/bin"
+PYTHON="$TOOLCHAIN/bin/python"
+[ -x "$PYTHON" ] || { echo 'FAIL: project Python unavailable' >&2; exit 1; }
+# Persist identity before launch. If interrupted, the next invocation reuses it.
+job="$("$PYTHON" scripts/private_trial_state.py)"
 receipt="$(mktemp state/private-test.XXXXXXXX)"
 trap 'rm -f "$receipt"' EXIT
-# First render without an upload. A fresh job ID is printed before generation.
-if ! PRIVATE_TEST_AUTO_REVIEW=0 SKIP_UPLOAD=1 PRIVACY_STATUS=private ./run_pipeline.sh >"$receipt"; then
-    cat "$receipt" >&2
-    echo 'FAIL: fresh job did not export; inspect its log and leave it for diagnosis' >&2
+if [ ! -d "jobs/$job" ]; then
+    if ! PRIVATE_TEST_AUTO_REVIEW=0 SKIP_UPLOAD=1 PRIVACY_STATUS=private \
+            ./run_pipeline.sh --fresh-job "$job" >"$receipt"; then
+        cat "$receipt" >&2
+        echo "FAIL: private trial $job did not export; rerun retains this identity" >&2
+        exit 1
+    fi
+    if [ "$(sed -n 's/^JOB_CREATED: \([A-Za-z0-9_-]*\)$/\1/p' "$receipt")" != "$job" ]; then
+        echo "FAIL: fresh run did not confirm the persisted job $job" >&2
+        exit 1
+    fi
+elif [ ! -d "jobs/$job/studio" ]; then
+    echo "FAIL: private trial $job stopped before export; inspect it before any new trial" >&2
     exit 1
 fi
-job="$(sed -n 's/^JOB_CREATED: \([A-Za-z0-9_-]*\)$/\1/p' "$receipt")"
-if [ -z "$job" ] || [ "$(printf '%s\n' "$job" | wc -l | tr -d ' ')" != 1 ]; then
-    echo 'FAIL: cannot identify the exact fresh job' >&2
-    exit 1
-fi
-export TOOLCHAIN="${TOOLCHAIN:-$PROJECT_DIR/.toolchain}"
-TOOLCHAIN="${TOOLCHAIN%/bin}"
-export PATH="$TOOLCHAIN/bin:$PATH"
-"$TOOLCHAIN/bin/python" - "$job" <<'PY'
+"$PYTHON" - "$job" <<'PY'
 import json
-from pathlib import Path
 import sys
 sys.path.insert(0, 'scripts')
 from jobs import checked_job
@@ -45,7 +51,7 @@ check_export(job, info)
 print('Exact-job export checks passed:', job.name)
 PY
 printf 'PRIVATE_TEST_JOB=%s\n' "$job"
-# The uploader persists intent before its one insert. A pending receipt blocks
-# this and future jobs until reconciled; never clear it to force a retry.
+# Pending inserts require reconciliation. Confirmed inserts are recovered without
+# a second insert by upload_youtube.py; state is never cleared automatically.
 PRIVATE_TEST_AUTO_REVIEW=1 PRIVATE_TEST_JOB="$job" SKIP_UPLOAD=0 PRIVACY_STATUS=private \
     ./run_pipeline.sh --resume "$job"

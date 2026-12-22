@@ -5,7 +5,7 @@
 Run from this checkout, with no system Python, Homebrew path, or old `.venv`:
 
 ```sh
-./scripts/setup.sh # only when the shared project prefix is inaccessible
+./scripts/setup.sh # verifies shared prefix; bootstraps locally if missing
 export TOOLCHAIN="/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/.toolchain/bin"
 ./scripts/doctor.sh --offline
 TOOLCHAIN="${TOOLCHAIN%/bin}"
@@ -136,6 +136,8 @@ to clean master, run one command on the Mac:
 It checks clean master, renders one new job without upload, validates the exact
 Studio export with the full deterministic media checks, then resumes precisely
 that job for one private insert under the existing pending/confirmed ledger.
-Never clear a pending receipt to force a retry. Do not run this command in the
+It persists the trial ID at `state/private-test.json` before generation.
+Reruns use that ID; a stopped pre-export job holds for inspection. Never clear
+the trial ID or a pending receipt to force a retry. Do not run this command in the
 agent runner or before the Chief authorizes a live private trial. The ordinary
 signed-review gate still applies outside this explicit private test path.

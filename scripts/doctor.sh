@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 set -u
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SHARED_TOOLCHAIN="$(cd "$PROJECT_DIR/../.." && pwd)/.toolchain"
-TOOLCHAIN="${TOOLCHAIN:-$SHARED_TOOLCHAIN}"
-TOOLCHAIN="${TOOLCHAIN%/bin}"
-if [ ! -x "$TOOLCHAIN/bin/python" ] && [ -x "$PROJECT_DIR/.toolchain/bin/python" ]; then
-    TOOLCHAIN="$PROJECT_DIR/.toolchain"
-fi
+source "$PROJECT_DIR/scripts/toolchain.sh" || exit 2
 FAILURES=0
 fail() { printf 'FAIL: %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
 pass() { printf 'PASS: %s\n' "$1"; }
-case "$TOOLCHAIN" in
-    "$SHARED_TOOLCHAIN"|"$PROJECT_DIR/.toolchain") ;;
-    *) fail "TOOLCHAIN must be the shared or local .toolchain prefix; run scripts/setup.sh" ;;
-esac
+if [ -d "$PROJECT_DIR/.git" ]; then
+    if [ "$SHARED_TOOLCHAIN" != "$PROJECT_DIR/.toolchain" ]; then
+        fail "master toolchain escaped project root"
+    else
+        pass "master toolchain stays inside project root"
+    fi
+elif [ -f "$PROJECT_DIR/.git" ]; then
+    if [ ! -d "$PROJECT_ROOT/.git" ]; then
+        fail "worktree shared toolchain root lacks repository .git"
+    else
+        pass "worktree shares repository toolchain root"
+    fi
+fi
 for tool in python pip ffmpeg ffprobe; do
     if [ ! -x "$TOOLCHAIN/bin/$tool" ]; then
         fail "$tool missing at $TOOLCHAIN/bin/$tool; run scripts/setup.sh"

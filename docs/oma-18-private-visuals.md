@@ -7,12 +7,15 @@ was attempted.
 
 The fresh script/timeline path now builds a Commons visual plan when no exact
 reviewed package or explicit plan exists. Four archive files per segment make
-ten timed full/detail shots. Rights, size, relevance, image bytes, hash and
+ten timed full/detail shots. Place and event-year evidence reject wrong city
+and date matches, including a London 2021 photo for Jeddah 2009. Rights, size, relevance, image bytes, hash and
 uniqueness checks fail before rendering. Existing visual, Studio, duplicate,
 private-only and independent-review gates remain. The private Mac command is
 `./scripts/private_fresh_test.sh` from clean tested master after Chief approval;
-it renders first with no upload, checks the exact export, and resumes only that
-job for private insert. A pending insert remains a hard reconciliation hold.
+it persists one trial ID in `state/private-test.json` before generation,
+renders first with no upload, checks the exact export, and resumes only that
+job for private insert. Reruns use that ID. A stopped pre-export job holds for
+inspection; a pending insert remains a hard reconciliation hold.
 
 Offline verification uses mocked Commons and transport boundaries, actual Pillow
 image decoding, the full visual validator, and a one-second 30-frame real ffmpeg
@@ -28,18 +31,32 @@ Exact verification commands and results from this worktree:
 
 ```sh
 TOOLCHAIN=/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/.toolchain/bin ./scripts/doctor.sh --offline
-bash -n run_pipeline.sh scripts/private_fresh_test.sh scripts/doctor.sh scripts/stages.sh
+TOOLCHAIN=/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/.toolchain/bin ./scripts/setup.sh
+bash -n run_pipeline.sh scripts/private_fresh_test.sh scripts/doctor.sh scripts/toolchain.sh scripts/setup.sh scripts/stages.sh
 PYTHONPATH="$PWD/scripts" PATH=/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/.toolchain/bin:/usr/bin:/bin /Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/.toolchain/bin/python -m unittest discover -s tests -q
 ./scripts/private_fresh_test.sh # from this non-master branch: expected exit 2 before a job
 git diff --check
 ```
 
-Doctor and syntax checks passed; 75 tests passed in 16.456 seconds. The
+Doctor and syntax checks passed; the corrected suite passed 82 tests in
+18.782 seconds. The
 non-master launcher rejection returned 2 without creating a job. Git's diff
 check passed. The Mac CLI discovery check found no `claude`, `codex`,
 `antigravity`, `gemini`, or `gh` command on the runner PATH; no login was tried.
 
+Chief's return is covered by regression fixtures for London 2021 versus
+Jeddah 2009, fewer than four qualifying archive images, and the actual shell
+wrapper in a clean-master fixture. The wrapper tests successful rerun, an
+interruption before job creation, an interruption before export, a pending
+insert, and a failed exact-export check. The fixture asserts that the wrapper
+and mocked stages receive the same project Python and that a retry never
+creates a second insert. External generation and upload boundaries are mocked.
+The resolver fixture and doctor both check the master project root; the
+worktree doctor reports the same shared prefix.
+Worktree setup with the shared `/bin` path exited successfully after doctor,
+without reinstalling or changing the shared prefix.
+
 Rollback before merge: delete this worktree/branch after preserving the commit
-reference. After merge: revert the OMA-18 commit, leaving job directories,
+reference. After merge: revert the OMA-18 commits in reverse order, leaving job directories,
 review artifacts and upload ledger untouched. Never erase a pending/confirmed
 receipt or change historical uploads.

@@ -169,8 +169,9 @@ When an exact-script reviewed package is absent, `build_visual_plan.py` asks
 Wikimedia Commons for four bitmap files per segment using the script's English
 visual prompt. It accepts only files whose Commons metadata records a supported
 CC license and canonical license URL, artist, credit, description, HTTPS file
-page and image URL, and a match to at least two specific prompt terms including
-the first. It rejects named sensitive or synthetic subjects and files too small
+page and image URL, matching subject terms, every named place and the event
+year when provided. Other years and conflicting named locations reject a
+candidate. Prompts without an identifiable named place hold. It rejects named sensitive or synthetic subjects and files too small
 or visually uniform for distinct details. Every segment uses four source
 images and six nonoverlapping left/right detail views, timed to ten actual
 spoken words. The plan binds hashes of the script, timeline and exact asset

@@ -35,7 +35,7 @@ class Commons:
             self.searches += 1
             pages = {}
             for n in range(3 if self.missing else 4):
-                title = f"File:fortress place{segment} landmark image{n}.jpg"
+                title = f"File:fortress Place{segment} landmark image{n}.jpg"
                 image_url = f"https://upload.wikimedia.org/wikipedia/commons/{segment}/{n}.jpg"
                 picture = Image.new("RGB", (1280, 720), (20 + segment * 6, 40 + n * 9, 80))
                 picture.paste((170 + n * 15, 190 - segment * 8, 210), (640, 0, 1280, 720))
@@ -45,7 +45,7 @@ class Commons:
                 fields = {"LicenseShortName": "CC BY 4.0" if not self.bad_license else "All rights reserved",
                           "LicenseUrl": "https://creativecommons.org/licenses/by/4.0/",
                           "Artist": "Archive Photographer", "Credit": "Archive Photographer / Commons",
-                          "ImageDescription": f"fortress place{segment} landmark exterior view {n}"}
+                          "ImageDescription": f"fortress Place{segment} landmark exterior view {n}"}
                 pages[str(n)] = {"title": title, "imageinfo": [{"mime": "image/jpeg",
                     "descriptionurl": "https://commons.wikimedia.org/wiki/" + title.replace(" ", "_"),
                     "thumburl": image_url,
@@ -59,7 +59,7 @@ class LicensedVisuals(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(folder.cleanup)
         self.job = Path(folder.name)
-        script = {"subtopics": [{"image_prompt_en": f"fortress place{i} landmark"} for i in range(8)]}
+        script = {"subtopics": [{"image_prompt_en": f"fortress Place{i} landmark"} for i in range(8)]}
         self.job.joinpath("script.json").write_text(json.dumps(script))
         timeline = []
         for i in range(8):
@@ -106,12 +106,34 @@ class LicensedVisuals(unittest.TestCase):
     def test_reject_metadata_and_unsafe_subject(self):
         client = Commons()
         page = next(iter(client.get(visuals.API).json()["query"]["pages"].values()))
-        self.assertIsNotNone(visuals.candidate(page, ["fortress", "place0"]))
+        self.assertIsNotNone(visuals.candidate(page, ["fortress", "place0"], ["place0"], set()))
         page["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-NC 4.0"
-        self.assertIsNone(visuals.candidate(page, ["fortress", "place0"]))
+        self.assertIsNone(visuals.candidate(page, ["fortress", "place0"], ["place0"], set()))
         page["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY 4.0"
         page["title"] += " prophet"
-        self.assertIsNone(visuals.candidate(page, ["fortress", "place0"]))
+        self.assertIsNone(visuals.candidate(page, ["fortress", "place0"], ["place0"], set()))
+
+    def test_london_2021_rejected_for_jeddah_2009(self):
+        client = Commons()
+        page = next(iter(client.get(visuals.API).json()["query"]["pages"].values()))
+        page["title"] = "File:Flooded street in London 2021.jpg"
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
+            "Flooded street in London during the 2021 flood")
+        prompt = "flooded street in Jeddah 2009 aerial photo"
+        self.assertIsNone(visuals.candidate(page, visuals.terms(prompt),
+                                           *visuals.named_evidence(prompt)))
+        page["title"] = "File:Flooded street in Jeddah 2009.jpg"
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
+            "Flooded street in Jeddah during the 2009 flood")
+        self.assertIsNotNone(visuals.candidate(page, visuals.terms(prompt),
+                                              *visuals.named_evidence(prompt)))
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] += " London 2021"
+        self.assertIsNone(visuals.candidate(page, visuals.terms(prompt),
+                                           *visuals.named_evidence(prompt)))
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
+            "Flooded street in london during the 2009 flood in Jeddah")
+        self.assertIsNone(visuals.candidate(page, visuals.terms(prompt),
+                                           *visuals.named_evidence(prompt)))
 
 
 if __name__ == "__main__":
