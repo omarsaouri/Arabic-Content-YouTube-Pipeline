@@ -74,13 +74,24 @@ if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ]; then
     run_step critique_script.py            # hard quality gate: ScriptQualityError aborts the run
     run_step synthesize_audio.py
     run_ffmpeg concat-audio -y -f concat -safe 0 -i "$WORK/audio_concat.txt" -c copy "$WORK/voiceover.mp3"
+    CURRENT_STEP="prepared-inputs"
+    "$PYTHON" scripts/prepared_inputs.py save >> "$LOG" 2>&1
+    if [ "$PREPARE_ONLY" = 1 ]; then
+        echo "=== AWAITING VISUALS: job $PIPELINE_JOB prepared; no render, upload or state update ===" >> "$LOG"
+        echo "AWAITING VISUALS: job $PIPELINE_JOB; supply reviewed assets, then use --continue-visual"
+        exit 0
+    fi
 fi
 if [ "$RESUME" = 0 ]; then
+    CURRENT_STEP="validate-prepared-inputs"
+    "$PYTHON" scripts/prepared_inputs.py validate >> "$LOG" 2>&1
     run_step build_visual_plan.py
     run_step build_grid.py
     run_step build_zoom_clips.py
     run_ffmpeg concat-video -y -f concat -safe 0 -i "$WORK/video_concat.txt" -c copy "$WORK/video_timeline.mp4"
     run_step build_captions.py
+    CURRENT_STEP="validate-prepared-inputs-before-render"
+    "$PYTHON" scripts/prepared_inputs.py validate >> "$LOG" 2>&1
     run_step render_final.py
 fi
 run_step studio.py

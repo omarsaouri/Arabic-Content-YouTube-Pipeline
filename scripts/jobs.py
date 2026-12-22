@@ -47,6 +47,7 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--resume", help="finish an exported job without regenerating")
     group.add_argument("--continue-visual", help="render a prepared job after its licensed visual plan is supplied")
+    group.add_argument("--prepare-only", action="store_true", help="stop after narration and await reviewed visuals")
     args = parser.parse_args()
     try:
         fd = acquire()
@@ -54,7 +55,7 @@ def main() -> None:
         sys.exit("Production busy. No job started.")
     if os.getenv("SKIP_UPLOAD", "0") not in ("0", "1"):
         sys.exit("Invalid SKIP_UPLOAD")
-    if os.getenv("SKIP_UPLOAD") != "1" and os.getenv("PRIVACY_STATUS") != "private":
+    if not args.prepare_only and os.getenv("SKIP_UPLOAD") != "1" and os.getenv("PRIVACY_STATUS") != "private":
         sys.exit("Upload requires explicit PRIVACY_STATUS=private")
     if args.resume is not None or args.continue_visual is not None:
         job = checked_job(args.resume if args.resume is not None else args.continue_visual)
@@ -74,7 +75,8 @@ def main() -> None:
     os.set_inheritable(fd, True)
     os.environ.update(PIPELINE_LOCK_FD=str(fd), PIPELINE_JOB=job.name,
                       PYTHON=sys.executable, RESUME="1" if args.resume is not None else "0",
-                      RESUME_VISUAL="1" if args.continue_visual is not None else "0")
+                      RESUME_VISUAL="1" if args.continue_visual is not None else "0",
+                      PREPARE_ONLY="1" if args.prepare_only else "0")
     os.execv("/bin/bash", ["bash", "scripts/stages.sh"])
 
 

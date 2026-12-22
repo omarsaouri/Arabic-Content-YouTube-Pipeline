@@ -17,17 +17,19 @@ class Jobs(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         for d in ("scripts", "logs", "work", "bin"):
             (self.root / d).mkdir()
-        for f in ("jobs.py", "config.py", "stages.sh"):
+        for f in ("jobs.py", "config.py", "stages.sh", "prepared_inputs.py"):
             shutil.copy(Path("scripts") / f, self.root / "scripts")
         for f in ("date", "seq", "openssl"):
             (self.root / "bin" / f).symlink_to(shutil.which(f))
         for f in ("curl", "ffmpeg", "caffeinate"):
             binary = self.root / "bin" / f
-            binary.write_text('#!/bin/bash\necho "$0 $*" >> calls\n')
+            binary.write_text('#!/bin/bash\necho "$0 $*" >> calls\n'
+                              'if [[ "$0" == *ffmpeg && "${@: -1}" == *.mp3 ]]; then '
+                              'printf audio > "${@: -1}"; fi\n')
             binary.chmod(0o700)
         # Stub every stage, including state. No inherited credentials or host tools.
         for f in Path("scripts").glob("*.py"):
-            if f.name in ("jobs.py", "config.py"):
+            if f.name in ("jobs.py", "config.py", "prepared_inputs.py"):
                 continue
             (self.root / f).write_text("""
 from config import WORK
@@ -39,6 +41,20 @@ if Path(__file__).stem == os.getenv('FAIL'):
     sys.exit(17)
 if Path(__file__).stem == 'studio':
     (WORK / 'studio').mkdir(exist_ok=True)
+name = Path(__file__).stem
+if name == 'critique_script' and name != os.getenv('FAIL'):
+    import hashlib, json
+    hashes = {key + '_sha256': hashlib.sha256((WORK / (key + '.json')).read_bytes()).hexdigest()
+              for key in ('idea', 'script')}
+    (WORK / 'script_critique.json').write_text(json.dumps(
+        dict(passed=True, failing_axes=[], **hashes)))
+for stage, output, content in (
+    ('generate_idea', 'idea.json', '{}'),
+    ('generate_script', 'script.json', '{}'),
+    ('synthesize_audio', 'timeline.json', '[]'),
+):
+    if name == stage and name != os.getenv('FAIL'):
+        (WORK / output).write_text(content)
 if Path(__file__).stem == os.getenv('PAUSE'):
     print('waiting', flush=True)
     sys.stdin.readline()
@@ -47,7 +63,7 @@ if Path(__file__).stem == os.getenv('PAUSE'):
     def launch(self, *args: str, **env: str) -> subprocess.Popen:
         return subprocess.Popen([sys.executable, 'scripts/jobs.py', *args], cwd=self.root,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env=dict(PATH=str(self.root / "bin"), PRIVACY_STATUS="private", **env))
+                                env={"PATH": str(self.root / "bin"), "PRIVACY_STATUS": "private", **env})
 
     def test_failure_and_restart(self) -> None:
         sentinel = self.root / "work" / "keep"
@@ -114,8 +130,6 @@ if Path(__file__).stem == os.getenv('PAUSE'):
             self.assertEqual(p.returncode, 17, err)
         job, = (self.root / "jobs").iterdir()
         before = (job / "steps").read_text()
-        for name in ("timeline.json", "voiceover.mp3", "script.json"):
-            (job / name).write_bytes(b"fixture")
         with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:
             _, err = p.communicate(timeout=10)
             self.assertEqual(p.returncode, 0, err)
@@ -127,6 +141,69 @@ if Path(__file__).stem == os.getenv('PAUSE'):
         with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:
             _, err = p.communicate(timeout=10)
             self.assertNotEqual(p.returncode, 0, err)
+
+    def test_prepare_only_and_bound_continuation(self) -> None:
+        with self.launch("--prepare-only", PRIVACY_STATUS="") as p:
+            output, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0, err)
+            self.assertIn(b"AWAITING VISUALS", output)
+        job, = (self.root / "jobs").iterdir()
+        self.assertTrue((job / "prepared_inputs.json").is_file())
+        self.assertFalse((job / "studio").exists())
+        self.assertFalse((self.root / "inserts").exists())
+        before = (job / "steps").read_text()
+        self.assertNotIn("build_visual_plan", before)
+        with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:
+            _, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0, err)
+        after = (job / "steps").read_text()
+        self.assertEqual(after.count("generate_script"), 1)
+        self.assertEqual(after.count("synthesize_audio"), 1)
+        self.assertEqual(after.count("build_visual_plan"), 1)
+
+    def test_prepare_rejects_changed_and_missing_inputs(self) -> None:
+        for target in ("idea.json", "script.json", "script_critique.json", "timeline.json", "voiceover.mp3", "prepared_inputs.json"):
+            with self.launch("--prepare-only", SKIP_UPLOAD="1") as p:
+                self.assertIn(b"AWAITING VISUALS", p.communicate(timeout=10)[0])
+                self.assertEqual(p.returncode, 0)
+            job = max((self.root / "jobs").iterdir(), key=lambda path: path.stat().st_mtime_ns)
+            (job / target).write_bytes(b"changed")
+            with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:
+                _, err = p.communicate(timeout=10)
+                self.assertNotEqual(p.returncode, 0, err)
+            self.assertNotIn("build_visual_plan", (job / "steps").read_text())
+
+    def test_interrupted_preparation_cannot_continue(self) -> None:
+        with self.launch("--prepare-only", SKIP_UPLOAD="1", FAIL="synthesize_audio") as p:
+            _, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 17, err)
+        job, = (self.root / "jobs").iterdir()
+        self.assertFalse((job / "prepared_inputs.json").exists())
+        with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:
+            _, err = p.communicate(timeout=10)
+            self.assertNotEqual(p.returncode, 0, err)
+        self.assertNotIn("build_visual_plan", (job / "steps").read_text())
+
+    def test_change_during_visual_work_stops_before_render(self) -> None:
+        import time
+        with self.launch("--prepare-only") as p:
+            _, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0, err)
+        job, = (self.root / "jobs").iterdir()
+        with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1", PAUSE="build_visual_plan") as p:
+            try:
+                for _ in range(200):
+                    if any("waiting" in f.read_text() for f in self.root.glob("logs/*")):
+                        break
+                    time.sleep(.025)
+                else:
+                    self.fail("did not reach visual planning")
+                (job / "script.json").write_text('{"changed":true}')
+            finally:
+                _, err = p.communicate(b"continue\n", timeout=10)
+            self.assertNotEqual(p.returncode, 0, err)
+        self.assertNotIn("render_final", (job / "steps").read_text())
+        self.assertFalse((job / "studio").exists())
 
     def test_launcher_strips_keys_before_first_child_and_after_env(self) -> None:
         shutil.copy("run_pipeline.sh", self.root / "run_pipeline.sh")

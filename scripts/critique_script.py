@@ -6,6 +6,7 @@ docs/improvement-plan.md §2). Regenerate-on-failure, bounded outer attempts, is
 plausible future enhancement — not built here, same as the idea stage doesn't
 auto-regenerate past a failed floor either.
 """
+import hashlib
 import json
 import pathlib
 import statistics
@@ -169,8 +170,10 @@ def check_floor(medians: dict[str, float], per_critic_scores: dict[str, dict]) -
 
 
 def main() -> None:
-    script = json.loads((WORK / "script.json").read_text(encoding="utf-8"))
-    idea = json.loads((WORK / "idea.json").read_text(encoding="utf-8"))
+    script_bytes = (WORK / "script.json").read_bytes()
+    idea_bytes = (WORK / "idea.json").read_bytes()
+    script = json.loads(script_bytes)
+    idea = json.loads(idea_bytes)
     anchor = idea.get("specific_anchor", "")
 
     # Round 1 — three independent calls, one per role, each blind to the others.
@@ -187,6 +190,8 @@ def main() -> None:
     failing = check_floor(medians, round2)
 
     critique = {
+        "script_sha256": hashlib.sha256(script_bytes).hexdigest(),
+        "idea_sha256": hashlib.sha256(idea_bytes).hexdigest(),
         "round1": round1,
         "round2": round2,
         "medians": medians,
@@ -194,6 +199,9 @@ def main() -> None:
         "failing_axes": failing,
         "passed": not failing,
     }
+    if ((WORK / "script.json").read_bytes() != script_bytes
+            or (WORK / "idea.json").read_bytes() != idea_bytes):
+        raise ScriptQualityError("Script or idea changed during critique")
     (WORK / "script_critique.json").write_text(
         json.dumps(critique, ensure_ascii=False, indent=2), encoding="utf-8"
     )
