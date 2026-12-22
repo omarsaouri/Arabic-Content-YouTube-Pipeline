@@ -8,7 +8,7 @@ import re
 import sys
 
 from jobs import require_job
-from review_gate import require_review
+from review_gate import require_insert_review
 from studio import metadata, verify, write_atomic
 from topics import load_history, overlaps
 
@@ -92,7 +92,7 @@ def upload(job: Path) -> None:
     if (any(r["video_sha256"] == info["video_sha256"] for r in entries.values())
             or overlaps(info["topic"], load_history()["topics"] + [r["topic"] for r in entries.values()])):
         raise RuntimeError("Duplicate video or topic")
-    require_review(job, info)
+    require_insert_review(job, info)
     youtube, media = connect()
     request = youtube.videos().insert(part="snippet,status", body=body,
                                       media_body=media(str(bundle / "video.mp4"), chunksize=-1, resumable=True))

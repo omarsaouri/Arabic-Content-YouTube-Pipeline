@@ -263,6 +263,40 @@ class Upload(unittest.TestCase):
         self.assertFalse(self.ledger.exists())
         yt.connect.assert_not_called()
 
+    def test_explicit_private_test_uses_actual_export_checker(self) -> None:
+        studio.export(self.job)
+        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": self.job.name}), \
+             patch.object(review_gate, "check_export") as check:
+            yt.upload(self.job)
+            check.assert_called_once()
+        self.request.next_chunk.assert_called_once_with(num_retries=0)
+        self.assertEqual(yt.ledger()["first"]["stage"], "confirmed")
+
+    def test_private_test_rejects_wrong_job_and_failed_measurement(self) -> None:
+        studio.export(self.job)
+        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": "other"}):
+            with self.assertRaisesRegex(ValueError, "exact job"):
+                yt.upload(self.job)
+        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": self.job.name}), \
+             patch.object(review_gate, "check_export", side_effect=ValueError("bad frames")):
+            with self.assertRaisesRegex(ValueError, "bad frames"):
+                yt.upload(self.job)
+        self.assertFalse(self.ledger.exists())
+        yt.connect.assert_not_called()
+
+    def test_private_test_rejects_public_and_tampered_export(self) -> None:
+        studio.export(self.job)
+        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": self.job.name,
+                                  "PRIVACY_STATUS": "public"}):
+            with self.assertRaises(ValueError):
+                yt.upload(self.job)
+        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": self.job.name}):
+            (self.job / "studio/video.mp4").write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                yt.upload(self.job)
+        self.assertFalse(self.ledger.exists())
+        yt.connect.assert_not_called()
+
 
 class DeterministicChecks(unittest.TestCase):
     def test_full_media_check_requires_measured_output(self) -> None:

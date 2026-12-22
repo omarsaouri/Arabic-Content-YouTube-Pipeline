@@ -1,0 +1,110 @@
+# Project repair playbook
+
+Run `scripts/doctor.sh --offline` at session start, in a new worktree, and
+before a job. Rerun `scripts/setup.sh` once after diagnosing an error. Every
+entry records the exact observed error where available; example messages are
+marked as examples.
+
+## Tool works in Terminal but not the runner
+
+- Symptom: a command exists only in a shell outside this checkout.
+- Error: example `command not found: ffmpeg`; no such runner error has been
+  observed in this branch.
+- Cause: the runner cannot rely on Homebrew or another environment.
+- Remedy: run `scripts/setup.sh`; put this worktree's `.toolchain/bin` first on
+  `PATH`. Never borrow tools from another project.
+- Check: `scripts/doctor.sh --offline` reports tool paths under this worktree,
+  Python 3.12 and ffmpeg 7.1.
+
+## Python package missing
+
+- Symptom: import fails in a stage or test.
+- Error: earlier offline baseline reported four import errors because Pillow
+  was absent on system Python 3.9.6.
+- Cause: the prior check ran without project dependencies.
+- Remedy: list and pin the imported package in `requirements.txt`, then run
+  `scripts/setup.sh` with project Python.
+- Check: doctor imports every pinned direct package and checks exact versions.
+
+## Model access denied
+
+- Symptom: a configured project cannot use a model.
+- Error: example `403, no access to model`; no such call was made in this
+  offline task.
+- Cause: the account/project lacks access to that model.
+- Remedy: select a model the existing authorized account can use; never retry
+  against the same denied capability or invent credentials.
+- Check: verify the account capability in its authorized execution context;
+  runner doctor cannot test live model access and reports no such claim.
+
+## Login absent in the runner
+
+- Symptom: a live stage asks for credentials inside the sandbox.
+- Error: example `Login required`; no credentialed call was made in this task.
+- Cause: runner isolation intentionally excludes browser and provider logins.
+- Remedy: keep code, unit tests and local renders here; run the credentialed
+  step only on the owner Mac or restored Mac job.
+- Check: runner doctor verifies local tools; the owner separately verifies a
+  private full run and its actual result.
+
+## Agent stops overnight
+
+- Symptom: scheduled or agent work pauses unexpectedly.
+- Error: no exact error observed in this task.
+- Cause to investigate: Mac sleep or an explicit sleep script.
+- Remedy: inspect scheduler and power logs; correct the cause without changing
+  machine-wide settings from the runner.
+- Check: observed wake and completed job in scheduler logs.
+
+## Work paused by budget
+
+- Symptom: work stops despite remaining monthly allowance.
+- Error: no exact error observed in this task.
+- Cause to investigate: lifetime and monthly limits differ.
+- Remedy: Chief tells owner the one setting to change; never bypass a limit.
+- Check: inspect the actual platform limits and charge ledger before further
+  spending.
+
+## Micromamba writes outside the sandbox (observed, 22 Dec 2026)
+
+- Symptom: clean worktree setup downloads micromamba and solves packages but
+  cannot create the conda prefix.
+- Exact errors: `Could not open lockfile '/Users/omarsaouri/.mamba/pkgs/pkgs.lock'`
+  and `failed to determine attributes for the specified path: Operation not
+  permitted ["/Users/omarsaouri/.conda/environments.txt"]`.
+- Cause: micromamba used the inherited home for cache and conda metadata even
+  with `MAMBA_ROOT_PREFIX` set.
+- Fix: `setup.sh` scopes `HOME`, `XDG_CACHE_HOME` and `MAMBA_ROOT_PREFIX` to
+  ignored directories inside the worktree for its conda create call.
+- Check: in a new worktree with no `.toolchain`, run setup; then run it again
+  and doctor. Confirm no `.mamba` or `.conda` access error.
+
+## Capability check used the library name instead of filter name (observed)
+
+- Symptom: doctor failed after successful conda and pip installation.
+- Exact error: `FAIL: ffmpeg libass missing; rerun scripts/setup.sh with conda-forge`.
+- Cause: ffmpeg lists the libass renderer as the `ass` filter, not `libass`.
+- Fix: doctor checks the `ass` filter and checks `libx264` and `aac` encoders
+  separately.
+- Check: `ffmpeg -hide_banner -filters` lists `ass`; doctor returns PASS.
+
+## Launcher fixture expected the removed user-bin path (observed)
+
+- Symptom: one suite assertion failed after the launcher stopped searching
+  `.local/bin` and `.venv/bin`.
+- Exact error: `AssertionError: 'dirname\ndoctor\npython\n' !=
+  'dirname\ndoctor\nmkdir\npython\n'`.
+- Cause: the fixture still expected the obsolete user-bin `mkdir` shim to run.
+- Fix: update the fixture to expect only `dirname`, doctor, and project Python.
+- Check: the entire 71-test offline suite passes with project Python; doctor
+  separately requires the project Python, pip, ffmpeg and ffprobe paths.
+
+## System shasum cannot load Perl in the runner (observed)
+
+- Symptom: checking the synthetic video's hash with `shasum -a 256` failed.
+- Exact error: `Library not loaded: /System/Library/Perl/5.34/darwin-thread-multi-2level/CORE/libperl.dylib` and `blocked by sandbox`.
+- Cause: system `shasum` depends on a Perl library outside runner access.
+- Fix: calculate SHA-256 with the pinned project Python `hashlib`, as the
+  synthetic verifier already does. No sandbox or system change is needed.
+- Check: `scripts/render_smoke.py --verify` rehashes the real video and checks
+  its exact manifest hash; doctor ensures project Python is present.

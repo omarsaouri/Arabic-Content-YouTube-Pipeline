@@ -1,5 +1,45 @@
 # CLAUDE.md — Arabic Content Pipeline
 
+## Project toolchain and repair (22 December 2026)
+
+Run from this checkout, with no system Python, Homebrew path, or old `.venv`:
+
+```sh
+./scripts/setup.sh
+./scripts/doctor.sh --offline
+export TOOLCHAIN="$PWD/.toolchain"
+export PATH="$TOOLCHAIN/bin:$PATH"
+PYTHONPATH="$PWD/scripts" "$TOOLCHAIN/bin/python" -m unittest discover -s tests -v
+SKIP_UPLOAD=1 PRIVACY_STATUS=private ./run_pipeline.sh --prepare-only
+```
+
+`setup.sh` downloads pinned micromamba 2.5.0 into the ignored local
+`.toolchain-bootstrap`, creates `.toolchain` from conda-forge Python 3.12.16,
+pip 25.3 and ffmpeg 7.1.1, then installs pinned `requirements.txt`. It is safe
+to run twice. `doctor.sh` checks exact paths, versions, imports, Arabic font
+shaping, and ffmpeg capabilities. Run it at session start, in every new
+worktree, and before every production job. The launcher runs it automatically.
+Use `doctor.sh` without `--offline` when package-network access needs checking.
+No login, token, or live upload belongs in the runner. Full private runs are
+owner or restored Mac-job work only. The synthetic 20-second smoke render is
+`PATH="$PWD/.toolchain/bin:$PATH" .toolchain/bin/python scripts/render_smoke.py`.
+It writes only ignored diagnostic files and does not upload.
+For an owner-authorized explicit private test of a completed Studio export,
+resume only the named job with `PRIVATE_TEST_AUTO_REVIEW=1`,
+`PRIVATE_TEST_JOB=<exact job name>`, `PRIVACY_STATUS=private` and `SKIP_UPLOAD=0`.
+This calls the full deterministic `export_checks.check_export` on the actual
+video before any insert. Other uploads retain independent signed review.
+
+Repair in this order, once per step and at most three approaches: read the
+exact error, consult `docs/repair-playbook.md`, rerun setup and doctor, install
+the missing tool in this project, try an equivalent tool in the runner, then
+move only an impossible step to an owner or Mac-scheduler script. Continue
+independent work. Do not disable sandboxing, copy credentials, use sudo, alter
+outside-project files, weaken tests, spend or publish without authority, or add
+new approval gates. After a fix, record symptom, exact error, cause, remedy and
+check in the playbook; add a doctor check and carry reusable fixes into the
+project template. Pass these setup and repair rules to any future hire.
+
 ## Current mission policy (22 December 2026)
 
 The OMA-2 revision 2 mission and its nightly rules supersede older account,

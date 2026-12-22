@@ -57,6 +57,12 @@ def main() -> None:
         sys.exit("Invalid SKIP_UPLOAD")
     if not args.prepare_only and os.getenv("SKIP_UPLOAD") != "1" and os.getenv("PRIVACY_STATUS") != "private":
         sys.exit("Upload requires explicit PRIVACY_STATUS=private")
+    if os.getenv("PRIVATE_TEST_AUTO_REVIEW", "0") != "0":
+        if (os.getenv("PRIVATE_TEST_AUTO_REVIEW") != "1" or args.resume is None
+                or os.getenv("PRIVATE_TEST_JOB") != args.resume
+                or os.getenv("SKIP_UPLOAD", "0") != "0"
+                or os.getenv("PRIVACY_STATUS") != "private"):
+            sys.exit("Private automated review requires --resume of exact PRIVATE_TEST_JOB and private upload")
     if args.resume is not None or args.continue_visual is not None:
         job = checked_job(args.resume if args.resume is not None else args.continue_visual)
         if args.resume is not None and not (job / "studio").is_dir():

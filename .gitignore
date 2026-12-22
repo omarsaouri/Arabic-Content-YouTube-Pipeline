@@ -12,6 +12,8 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+.toolchain/
+.toolchain-bootstrap/
 .DS_Store
 
 jobs/

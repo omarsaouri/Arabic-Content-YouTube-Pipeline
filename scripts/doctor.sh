@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -u
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TOOLCHAIN="${TOOLCHAIN:-$PROJECT_DIR/.toolchain}"
+FAILURES=0
+fail() { printf 'FAIL: %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
+pass() { printf 'PASS: %s\n' "$1"; }
+case "$TOOLCHAIN" in
+    "$PROJECT_DIR"/.toolchain|"$PROJECT_DIR"/.toolchain/*) ;;
+    *) fail "TOOLCHAIN must be inside $PROJECT_DIR/.toolchain; run scripts/setup.sh" ;;
+esac
+for tool in python pip ffmpeg ffprobe; do
+    if [ ! -x "$TOOLCHAIN/bin/$tool" ]; then
+        fail "$tool missing at $TOOLCHAIN/bin/$tool; run scripts/setup.sh"
+    else
+        pass "$tool path $TOOLCHAIN/bin/$tool"
+    fi
+done
+if [ -x "$TOOLCHAIN/bin/python" ]; then
+    "$TOOLCHAIN/bin/python" - "$PROJECT_DIR/requirements.txt" <<'PY' || FAILURES=$((FAILURES + 1))
+import importlib
+import importlib.metadata as metadata
+import sys
+from pathlib import Path
+from PIL import features
+
+assert sys.version_info[:3] == (3, 12, 16), f"FAIL: Python {sys.version.split()[0]}; run scripts/setup.sh"
+print(f"PASS: Python {sys.version.split()[0]}")
+mapping = {"Pillow": "PIL", "google-api-python-client": "googleapiclient",
+           "google-auth": "google.auth", "google-auth-oauthlib": "google_auth_oauthlib",
+           "edge-tts": "edge_tts"}
+for raw in Path(sys.argv[1]).read_text().splitlines():
+    if not raw or raw.startswith("#"):
+        continue
+    name, expected = raw.split("==", 1)
+    try:
+        actual = metadata.version(name)
+        importlib.import_module(mapping.get(name, name.replace("-", "_")))
+        assert actual == expected, f"expected {expected}, got {actual}"
+    except (ImportError, metadata.PackageNotFoundError, AssertionError) as exc:
+        print(f"FAIL: {name}=={expected}: {exc}; run scripts/setup.sh")
+        sys.exit(1)
+    print(f"PASS: {name}=={actual} imports")
+if not features.check("raqm"):
+    print("FAIL: Pillow lacks libraqm; rerun scripts/setup.sh with conda-forge")
+    sys.exit(1)
+print("PASS: Pillow libraqm Arabic shaping")
+PY
+fi
+if [ -x "$TOOLCHAIN/bin/pip" ]; then
+    pip_version="$($TOOLCHAIN/bin/pip --version 2>&1)"
+    case "$pip_version" in *"pip 25.3 "*) pass "$pip_version";; *) fail "pip 25.3 required ($pip_version); run scripts/setup.sh";; esac
+fi
+if [ -x "$TOOLCHAIN/bin/ffmpeg" ]; then
+    version="$($TOOLCHAIN/bin/ffmpeg -version 2>&1 | head -1)"
+    case "$version" in *"ffmpeg version 7.1.1"*) pass "$version";; *) fail "ffmpeg 7.1.1 required ($version); run scripts/setup.sh";; esac
+    for feature in libx264 aac; do
+        if "$TOOLCHAIN/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q "$feature"; then
+            pass "ffmpeg $feature encoder available"
+        else
+            fail "ffmpeg $feature encoder missing; rerun scripts/setup.sh with conda-forge"
+        fi
+    done
+    if "$TOOLCHAIN/bin/ffmpeg" -hide_banner -filters 2>/dev/null | grep -Eq '(^|[[:space:]])ass[[:space:]]'; then
+        pass "ffmpeg ass subtitle filter available"
+    else
+        fail "ffmpeg ass subtitle filter missing; rerun scripts/setup.sh with conda-forge"
+    fi
+fi
+if [ -x "$TOOLCHAIN/bin/ffprobe" ]; then
+    probe_version="$($TOOLCHAIN/bin/ffprobe -version 2>&1 | head -1)"
+    case "$probe_version" in *"ffprobe version 7.1.1"*) pass "$probe_version";; *) fail "ffprobe 7.1.1 required ($probe_version); run scripts/setup.sh";; esac
+fi
+if [ "${1:-}" != --offline ]; then
+    if curl --fail --silent --show-error --head --max-time 8 https://pypi.org/simple/ >/dev/null; then
+        pass "package network reachable"
+    else
+        fail "package network unavailable; check runner network before online job"
+    fi
+fi
+if [ "$FAILURES" -ne 0 ]; then
+    printf 'FAIL: doctor found %s issue(s)\n' "$FAILURES"
+    exit 1
+fi
+echo 'PASS: doctor complete'

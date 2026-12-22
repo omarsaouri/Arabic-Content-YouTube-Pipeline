@@ -109,7 +109,9 @@ if Path(__file__).stem == os.getenv('PAUSE'):
             self.assertEqual(first.returncode, 0)
 
     def test_preflight(self) -> None:
-        for settings in ({}, {"PRIVACY_STATUS": "public"}, {"SKIP_UPLOAD": "yes"}):
+        for settings in ({}, {"PRIVACY_STATUS": "public"}, {"SKIP_UPLOAD": "yes"},
+                         {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": "invented",
+                          "PRIVACY_STATUS": "private"}):
             result = subprocess.run([sys.executable, "scripts/jobs.py"], cwd=self.root,
                                     env={"PATH": str(self.root / "bin"), **settings},
                                     capture_output=True, timeout=5)
@@ -242,8 +244,8 @@ if Path(__file__).stem == os.getenv('PAUSE'):
             "GEMINI_API_KEY=fixture-from-env\n")
         local_bin = self.root / ".local" / "bin"
         local_bin.mkdir(parents=True)
-        venv_bin = self.root / ".venv" / "bin"
-        venv_bin.mkdir(parents=True)
+        toolchain_bin = self.root / ".toolchain" / "bin"
+        toolchain_bin.mkdir(parents=True)
         guard = ("for key in OPENAI_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN "
                  "GEMINI_API_KEY GOOGLE_API_KEY; do\n"
                  "  if declare -p \"$key\" >/dev/null 2>&1; then exit 71; fi\n"
@@ -251,11 +253,14 @@ if Path(__file__).stem == os.getenv('PAUSE'):
         for path, action in (
             (self.root / "bin" / "dirname", "printf '.\\n'"),
             (local_bin / "mkdir", '/bin/mkdir "$@"'),
-            (venv_bin / "python", "true"),
+            (toolchain_bin / "python", "true"),
         ):
             path.write_text("#!/bin/bash\n" + guard +
                             f"printf '{path.name}\\n' >> checks\n" + action + "\n")
             path.chmod(0o700)
+        doctor = self.root / "scripts" / "doctor.sh"
+        doctor.write_text("#!/bin/bash\n" + guard + "printf 'doctor\\n' >> checks\n")
+        doctor.chmod(0o700)
         result = subprocess.run(
             ["/bin/bash", "run_pipeline.sh"], cwd=self.root,
             env={"HOME": str(self.root), "PATH": str(self.root / "bin") + ":/usr/bin:/bin",
@@ -263,7 +268,17 @@ if Path(__file__).stem == os.getenv('PAUSE'):
                  "GOOGLE_API_KEY": "fixture-inherited", "SKIP_UPLOAD": "1"},
             capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "checks").read_text(), "dirname\nmkdir\npython\n")
+        self.assertEqual((self.root / "checks").read_text(), "dirname\ndoctor\npython\n")
+
+    def test_launcher_fails_without_project_toolchain(self) -> None:
+        shutil.copy("run_pipeline.sh", self.root / "run_pipeline.sh")
+        result = subprocess.run(
+            ["/bin/bash", "run_pipeline.sh"], cwd=self.root,
+            env={"HOME": str(self.root), "PATH": "/usr/bin:/bin", "SKIP_UPLOAD": "1"},
+            capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"run scripts/setup.sh", result.stderr)
+        self.assertFalse((self.root / "jobs").exists())
 
     def test_bad_path(self) -> None:
         for name in ("../work", "/tmp", ".", "a b"):
