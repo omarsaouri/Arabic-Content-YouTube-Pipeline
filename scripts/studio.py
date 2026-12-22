@@ -11,6 +11,7 @@ from critique_script import AXES, SCRIPT_QUALITY_FLOOR
 from generate_script import validate_script
 from jobs import require_job
 from topics import FLOORS, passes
+from visual_plan import validate as validate_visual_plan
 
 
 def write_atomic(path: Path, payload: dict) -> None:
@@ -55,17 +56,30 @@ def metadata(job: Path) -> dict:
             raise ValueError("Invalid Arabic metadata")
     if len(script["description"].encode("utf-8")) > 5000:
         raise ValueError("Description too long")
+    timeline = json.loads((job / "timeline.json").read_text(encoding="utf-8"))
+    validated = validate_visual_plan(job, timeline)
+    record = job / "visual_attribution.json"
+    if json.loads(record.read_text(encoding="utf-8")) != validated:
+        raise ValueError("Visual attribution no longer matches the plan or assets")
+    credits = sorted({f"{shot['source']['credit']} ({shot['source']['license']}): {shot['source']['url']}"
+                      for shot in validated["shots"]})
+    description = script["description"] + "\n\nمصادر الصور والنصوص:\n" + "\n".join(credits)
+    if len(description.encode("utf-8")) > 5000:
+        raise ValueError("Description plus required visual credits exceeds YouTube limit")
     return {"job": job.name, "topic": idea["topic"], "country": idea["country"],
             "category": idea["category"], "video_title": script["video_title"],
-            "description": script["description"], "privacy": "private",
+            "description": description, "privacy": "private",
             "video_sha256": digest(job / "final_video.mp4"),
-            "thumbnail_sha256": digest(job / "grid.png")}
+            "thumbnail_sha256": digest(job / "grid.png"),
+            "visual_plan_sha256": validated["plan_sha256"],
+            "visual_attribution_sha256": digest(record)}
 
 
 def verify(bundle: Path, info: dict) -> None:
     if (bundle.is_symlink() or json.loads((bundle / "manifest.json").read_text("utf-8")) != info
             or digest(bundle / "video.mp4") != info["video_sha256"]
             or digest(bundle / "thumbnail.png") != info["thumbnail_sha256"]
+            or digest(bundle / "visual_attribution.json") != info["visual_attribution_sha256"]
             or (bundle / "title.txt").read_text("utf-8") != info["video_title"]
             or (bundle / "description.txt").read_text("utf-8") != info["description"]):
         raise ValueError("Studio bundle changed")
@@ -81,6 +95,7 @@ def export(job: Path) -> dict:
         tmp = Path(folder)
         shutil.copyfile(job / "final_video.mp4", tmp / "video.mp4")
         shutil.copyfile(job / "grid.png", tmp / "thumbnail.png")
+        shutil.copyfile(job / "visual_attribution.json", tmp / "visual_attribution.json")
         (tmp / "title.txt").write_text(info["video_title"], encoding="utf-8")
         (tmp / "description.txt").write_text(info["description"], encoding="utf-8")
         write_atomic(tmp / "manifest.json", info)

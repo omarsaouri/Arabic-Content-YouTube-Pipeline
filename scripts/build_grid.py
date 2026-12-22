@@ -1,4 +1,5 @@
-"""Stage 5a — compose the static 4x2 bubble grid the whole video zooms around."""
+"""Stage 5a — compose the static 4x2 grid from licensed plan assets."""
+from __future__ import annotations
 import json
 import pathlib
 import sys
@@ -6,7 +7,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps, features as pil_features
 
 from config import WORK
-IMG_DIR = WORK / "images"
+import visual_plan
 FONT_PATH = "assets/fonts/Cairo.ttf"
 FONT_WEIGHT = "Bold"                           # named instance of the Cairo variable font
 
@@ -30,8 +31,13 @@ def load_font(size: int) -> ImageFont.FreeTypeFont:
     return font
 
 
-def circular_bubble(img_path: pathlib.Path, size: int) -> Image.Image:
-    im = ImageOps.fit(Image.open(img_path).convert("RGB"), (size, size), Image.LANCZOS)
+def circular_bubble(img_path: pathlib.Path, size: int,
+                    crop: list[int] | None = None) -> Image.Image:
+    source = Image.open(img_path).convert("RGB")
+    if crop is not None:
+        x, y, w, h = crop
+        source = source.crop((x, y, x + w, y + h))
+    im = ImageOps.fit(source, (size, size), Image.LANCZOS)
     mask = Image.new("L", (size, size), 0)
     ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
     out = Image.new("RGBA", (size, size))
@@ -57,6 +63,8 @@ def fit_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont,
 
 def main() -> None:
     script = json.loads((WORK / "script.json").read_text(encoding="utf-8"))
+    timeline = json.loads((WORK / "timeline.json").read_text(encoding="utf-8"))
+    record = visual_plan.validate(WORK, timeline)
     subs = script["subtopics"]
     if len(subs) != COLS * ROWS:
         raise ValueError(f"grid holds exactly {COLS * ROWS} bubbles, script has {len(subs)}")
@@ -68,11 +76,12 @@ def main() -> None:
     positions = {}
     for i, sub in enumerate(subs):
         cx, cy = bubble_center(i)
-        img_path = IMG_DIR / f"bubble_{i}.jpg"
+        grid_shot = record["grid"][f"sub{i}"]
+        img_path = WORK / grid_shot["asset"]
         if not img_path.exists():
-            raise FileNotFoundError(f"missing {img_path} — fetch_images must run first")
+            raise FileNotFoundError(f"missing {img_path} — licensed visual plan required")
 
-        bubble = circular_bubble(img_path, BUBBLE_D)
+        bubble = circular_bubble(img_path, BUBBLE_D, grid_shot["crop"])
         canvas.paste(bubble, (cx - BUBBLE_D // 2, cy - BUBBLE_D // 2), bubble)
         draw.ellipse(
             (cx - BUBBLE_D // 2, cy - BUBBLE_D // 2, cx + BUBBLE_D // 2, cy + BUBBLE_D // 2),

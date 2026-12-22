@@ -108,6 +108,25 @@ if Path(__file__).stem == os.getenv('PAUSE'):
         self.assertFalse((self.root / "jobs").exists())
         self.assertFalse((self.root / "calls").exists())
 
+    def test_visual_continuation_reuses_prepared_job(self) -> None:
+        with self.launch(FAIL="build_zoom_clips", SKIP_UPLOAD="1") as p:
+            _, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 17, err)
+        job, = (self.root / "jobs").iterdir()
+        before = (job / "steps").read_text()
+        for name in ("timeline.json", "voiceover.mp3", "script.json", "visual_plan.json"):
+            (job / name).write_bytes(b"fixture")
+        with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:
+            _, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0, err)
+        after = (job / "steps").read_text()
+        self.assertEqual(after.count("generate_idea"), 1)
+        self.assertEqual(after.count("build_zoom_clips"), 2)
+        self.assertTrue(after.endswith("studio\n"))
+        with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:
+            _, err = p.communicate(timeout=10)
+            self.assertNotEqual(p.returncode, 0, err)
+
     def test_launcher_strips_keys_before_first_child_and_after_env(self) -> None:
         shutil.copy("run_pipeline.sh", self.root / "run_pipeline.sh")
         (self.root / ".env").write_text(
@@ -146,9 +165,18 @@ if Path(__file__).stem == os.getenv('PAUSE'):
     def test_composed_resume(self) -> None:
         import json
         from tests.test_upload import Upload, make_test_key, sign_fixture
-        for name in ("studio", "topics", "generate_script", "generate_idea", "critique_script",
+        for name in ("studio", "visual_plan", "topics", "generate_script", "generate_idea", "critique_script",
                      "upload_youtube", "update_state", "review_gate", "export_checks"):
             shutil.copy(Path("scripts") / (name + ".py"), self.root / "scripts")
+        # This fixture exercises signed review and resume; media and plan
+        # validation have their own tests and require Pillow/ffmpeg.
+        (self.root / "scripts/visual_plan.py").write_text("def validate(job, timeline): return {}\n")
+        studio_fixture = self.root / "scripts/studio.py"
+        studio_fixture.write_text(studio_fixture.read_text().replace(
+            'if __name__ == "__main__":',
+            "validate_visual_plan = lambda job, timeline: "
+            "json.loads((job / 'visual_attribution.json').read_text())\n\n"
+            'if __name__ == "__main__":'))
         # Composed fixture media is placeholder bytes. Keep the review control
         # real while substituting only its separate media measurement helper.
         with (self.root / "scripts/review_gate.py").open("a") as out:
@@ -192,7 +220,7 @@ def ask_json(prompt, research=False, record_writer=False, exclude=None):
         (self.root / "scripts/render_final.py").write_text("""
 import shutil
 from config import WORK
-for f in ("grid.png", "final_video.mp4"):
+for f in ("grid.png", "final_video.mp4", "visual_attribution.json", "timeline.json"):
     shutil.copyfile("fixture/" + f, WORK / f)
 """)
         with self.launch(SKIP_UPLOAD="1") as p:

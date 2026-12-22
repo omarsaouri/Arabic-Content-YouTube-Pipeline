@@ -44,7 +44,9 @@ def acquire() -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--resume", help="finish an exported job without regenerating")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--resume", help="finish an exported job without regenerating")
+    group.add_argument("--continue-visual", help="render a prepared job after its licensed visual plan is supplied")
     args = parser.parse_args()
     try:
         fd = acquire()
@@ -54,10 +56,16 @@ def main() -> None:
         sys.exit("Invalid SKIP_UPLOAD")
     if os.getenv("SKIP_UPLOAD") != "1" and os.getenv("PRIVACY_STATUS") != "private":
         sys.exit("Upload requires explicit PRIVACY_STATUS=private")
-    if args.resume is not None:
-        job = checked_job(args.resume)
-        if not (job / "studio").is_dir():
+    if args.resume is not None or args.continue_visual is not None:
+        job = checked_job(args.resume if args.resume is not None else args.continue_visual)
+        if args.resume is not None and not (job / "studio").is_dir():
             sys.exit("Resume requires a completed Studio export")
+        if args.continue_visual is not None:
+            if (job / "studio").exists() or (job / "upload_result.json").exists():
+                sys.exit("Visual continuation cannot change an exported job")
+            for name in ("timeline.json", "voiceover.mp3", "script.json", "visual_plan.json"):
+                if not (job / name).is_file():
+                    sys.exit(f"Visual continuation requires {name}")
     else:
         JOBS.mkdir(exist_ok=True)
         if JOBS.is_symlink():
@@ -65,7 +73,8 @@ def main() -> None:
         job = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-"), dir=JOBS))
     os.set_inheritable(fd, True)
     os.environ.update(PIPELINE_LOCK_FD=str(fd), PIPELINE_JOB=job.name,
-                      PYTHON=sys.executable, RESUME="1" if args.resume is not None else "0")
+                      PYTHON=sys.executable, RESUME="1" if args.resume is not None else "0",
+                      RESUME_VISUAL="1" if args.continue_visual is not None else "0")
     os.execv("/bin/bash", ["bash", "scripts/stages.sh"])
 
 

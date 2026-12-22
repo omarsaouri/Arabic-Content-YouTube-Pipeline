@@ -109,8 +109,11 @@ def check_export(job: Path, info: dict) -> None:
         start, length = float(entry["start"]), float(entry["duration"])
         if length < 40:
             raise ValueError("Story segment too short for ten visual moments")
-        raw = command(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}",
-                       "-i", str(video), "-t", f"{length:.3f}",
+        # Sample bin centres. Shot starts are quantized to spoken words near each
+        # bin boundary; sampling on a boundary could count the preceding shot twice.
+        half_bin = length / 20
+        raw = command(["ffmpeg", "-v", "error", "-ss", f"{start + half_bin:.3f}",
+                       "-i", str(video), "-t", f"{length - half_bin:.3f}",
                        "-vf", f"fps=10/{length:.6f},scale=64:36,format=gray",
                        "-frames:v", "10", "-f", "rawvideo", "-"]).stdout
         distinct_frames(raw)

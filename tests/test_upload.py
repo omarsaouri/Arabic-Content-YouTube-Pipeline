@@ -73,6 +73,11 @@ class Upload(unittest.TestCase):
         media_patch = patch.object(review_gate, "check_export", return_value=None)
         media_patch.start()
         self.addCleanup(media_patch.stop)
+        visual_patch = patch.object(studio, "validate_visual_plan", return_value={
+            "plan_sha256": "0" * 64, "shots": [{"source": {"credit": "Fixture",
+                "license": "CC0-1.0", "url": "https://example.org/fixture"}}]})
+        visual_patch.start()
+        self.addCleanup(visual_patch.stop)
         self.job = root / "first"
         self.fixture(self.job)
 
@@ -88,6 +93,10 @@ class Upload(unittest.TestCase):
             (job / (name + ".json")).write_text(json.dumps(data))
         (job / "final_video.mp4").write_bytes(b"movie")
         (job / "grid.png").write_bytes(b"thumb")
+        (job / "timeline.json").write_text("[]")
+        (job / "visual_attribution.json").write_text(json.dumps({
+            "plan_sha256": "0" * 64, "shots": [{"source": {"credit": "Fixture",
+                "license": "CC0-1.0", "url": "https://example.org/fixture"}}]}))
 
     def test_atomic_bundle(self) -> None:
         with patch("studio.shutil.copyfile", side_effect=OSError("disk full")):
@@ -98,6 +107,15 @@ class Upload(unittest.TestCase):
         target = self.job / "studio"
         self.assertEqual((target / "title.txt").read_text(), "عنوان")
         (target / "video.mp4").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            yt.upload(self.job)
+        yt.connect.assert_not_called()
+
+    def test_visual_attribution_is_bound_to_export(self) -> None:
+        info = studio.export(self.job)
+        record = self.job / "studio/visual_attribution.json"
+        self.assertEqual(studio.digest(record), info["visual_attribution_sha256"])
+        record.write_text("{}")
         with self.assertRaises(ValueError):
             yt.upload(self.job)
         yt.connect.assert_not_called()

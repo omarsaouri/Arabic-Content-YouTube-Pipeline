@@ -57,7 +57,7 @@ run_ffmpeg() {
 
 echo "=== Job $PIPELINE_JOB: $(date) ===" >> "$LOG"
 
-if [ "$RESUME" = 0 ]; then
+if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ]; then
     # Bounded wait for network after a Power Nap wake — Wi-Fi/DNS can take a few seconds
     # to settle, and that showed up as the claude CLI returning empty output on the first
     # call of the day. Doesn't fail the run itself either way; it just gives the network
@@ -74,7 +74,8 @@ if [ "$RESUME" = 0 ]; then
     run_step critique_script.py            # hard quality gate: ScriptQualityError aborts the run
     run_step synthesize_audio.py
     run_ffmpeg concat-audio -y -f concat -safe 0 -i "$WORK/audio_concat.txt" -c copy "$WORK/voiceover.mp3"
-    run_step fetch_images.py
+fi
+if [ "$RESUME" = 0 ]; then
     run_step build_grid.py
     run_step build_zoom_clips.py
     run_ffmpeg concat-video -y -f concat -safe 0 -i "$WORK/video_concat.txt" -c copy "$WORK/video_timeline.mp4"

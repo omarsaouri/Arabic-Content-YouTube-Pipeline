@@ -76,10 +76,10 @@ record real results and sign only after all pass. The media checker verifies
 caption timestamps against `timeline.json`, but it cannot prove pronunciation
 or that the burned-in glyphs visually match the words. It samples frames for
 substantial changes, but a reviewer still judges whether those are meaningful
-distinct story moments. The current one-image-per-segment renderer cannot truthfully pass
-`visual_moments`; no reviewer key or real review evidence is present. Thus this
-branch is intentionally incapable of a new private insert until the visual
-upgrade, reviewer setup, and full review are done. Fixture reports and keys in
+distinct story moments. OMA-14's licensed per-job visual plan can render ten
+word-timed shots per segment; no actual plan, real media self-check, reviewer
+key or signed review evidence is present. Thus this branch remains incapable
+of a new private insert until those inputs and checks are completed. Fixture reports and keys in
 unit tests prove control flow only; they are not production approval. The local
 ledger does not detect uploads made manually or by another checkout.
 
