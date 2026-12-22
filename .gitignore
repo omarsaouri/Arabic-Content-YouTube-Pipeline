@@ -11,3 +11,7 @@ __pycache__/
 .venv/
 venv/
 .DS_Store
+
+jobs/
+state/production.lock
+state/*.tmp

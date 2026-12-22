@@ -1,4 +1,4 @@
-"""Stage 2 — write the MSA narration script via the Claude Code CLI."""
+"""Stage 2 — write the MSA narration script via the subscription CLI."""
 import json
 import pathlib
 import random
@@ -7,9 +7,9 @@ import statistics
 import sys
 
 from config import CHANNEL_NAME
-from generate_idea import ask_claude_json  # single choke point for Claude calls
+from models import ask_json
 
-WORK = pathlib.Path("work")
+from config import WORK
 N_SUBTOPICS = 8
 TITLE_MAX_CHARS = 70
 
@@ -35,15 +35,17 @@ BANNED_PHRASES = (
     "مما لا شك فيه",
 )
 
-# §3 bounded regenerate loop, mirroring ask_claude_json's own bounded-retry philosophy.
-SCRIPT_GEN_ATTEMPTS = 3
+# §3 bounded regenerate loop, mirroring ask_json's own bounded-retry philosophy.
+SCRIPT_GEN_ATTEMPTS = 2
 
 # §4 structural-variety choices, picked fresh per run (no seed — daily cron wants variety).
 REVEAL_SHAPES = ("chronological", "reveal-first")
 
 PROMPT_TMPL = """
 Write a fluent Modern Standard Arabic (الفصحى) narration script for a YouTube
-video.
+video. Name the familiar subject in the title. Explicitly label legends.
+Use landscapes or objects only for sacred figures. Never depict prophets or
+Companions. Never request embedded Arabic text or fake historical photographs.
 
 Country: {country}
 Topic: {topic}
@@ -198,7 +200,7 @@ def main() -> None:
             channel_name=CHANNEL_NAME,
         )
         try:
-            script = validate_script(ask_claude_json(prompt))
+            script = validate_script(ask_json(prompt, record_writer=True))
             break
         except ValueError as e:
             last_error = e

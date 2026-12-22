@@ -1,4 +1,4 @@
-"""Stage 2b — gate the generated script with a same-model, three-critic, two-round debate.
+"""Stage 2b — gate the generated script with a three-critic, two-round debate.
 
 Mirrors generate_idea.py's pick_best/IdeaQualityError hard-floor pattern: this stage
 NEVER regenerates the script on failure, it only judges and gates (see
@@ -11,9 +11,9 @@ import pathlib
 import statistics
 import sys
 
-from generate_idea import ask_claude_json  # single choke point for Claude calls
+from models import ask_json
 
-WORK = pathlib.Path("work")
+from config import WORK
 
 AXES = ("fluency", "coherence", "instruction_following", "register_adherence", "consistency")
 SCRIPT_QUALITY_FLOOR = 3  # out of 5, per axis — start conservative, tune empirically
@@ -123,21 +123,28 @@ def validate_verdict(verdict: object) -> dict:
         raise ValueError(f"verdict scores missing axes: {sorted(missing)}")
     for axis in AXES:
         val = scores[axis]
-        if not isinstance(val, (int, float)) or not (1 <= val <= 5):
+        if type(val) not in (int, float) or not (1 <= val <= 5):
             raise ValueError(f"axis {axis!r} score {val!r} out of range 1-5")
     return verdict
 
 
+def judge(prompt: str) -> dict:
+    writer = (WORK / "writer.txt").read_text(encoding="utf-8")
+    if writer not in ("claude", "codex"):
+        raise ValueError("Unknown writer")
+    return ask_json(prompt, exclude=writer)
+
+
 def run_role(role: str, script: dict, anchor: str) -> dict:
     prompt = ROLE_PROMPTS[role].format(anchor=anchor, script=_script_for_prompt(script)) + RESPONSE_SHAPE
-    return validate_verdict(ask_claude_json(prompt))
+    return validate_verdict(judge(prompt))
 
 
 def run_role_round2(role: str, script: dict, anchor: str, round1: dict[str, dict]) -> dict:
     prompt = (ROLE_PROMPTS[role].format(anchor=anchor, script=_script_for_prompt(script))
               + RESPONSE_SHAPE
               + ROUND2_SUFFIX.format(peer_verdicts=_peer_verdicts_block(role, round1)))
-    return validate_verdict(ask_claude_json(prompt))
+    return validate_verdict(judge(prompt))
 
 
 def aggregate_medians(verdicts: dict[str, dict]) -> dict[str, float]:

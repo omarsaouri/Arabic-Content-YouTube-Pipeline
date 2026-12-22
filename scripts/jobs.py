@@ -1,0 +1,73 @@
+"""Production entry point. Keep one advisory lock across exec, including state."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+from datetime import datetime
+
+LOCK = Path("state/production.lock")
+JOBS = Path("jobs")
+
+
+def checked_job(name: str) -> Path:
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", name):
+        raise ValueError("Invalid job name")
+    path = JOBS / name
+    if JOBS.is_symlink() or path.is_symlink() or not path.is_dir():
+        raise ValueError("Expected an existing local job directory")
+    return path
+
+
+def require_job() -> Path:
+    fd = int(os.environ.get("PIPELINE_LOCK_FD", "-1"))
+    if fd < 3 or not os.path.samestat(os.fstat(fd), LOCK.stat()):
+        raise RuntimeError("Use run_pipeline.sh to hold the production lock")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return checked_job(os.environ["PIPELINE_JOB"])
+
+
+def acquire() -> int:
+    LOCK.parent.mkdir(exist_ok=True)
+    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--resume", help="finish an exported job without regenerating")
+    args = parser.parse_args()
+    try:
+        fd = acquire()
+    except BlockingIOError:
+        sys.exit("Production busy. No job started.")
+    if os.getenv("SKIP_UPLOAD", "0") not in ("0", "1"):
+        sys.exit("Invalid SKIP_UPLOAD")
+    if os.getenv("SKIP_UPLOAD") != "1" and os.getenv("PRIVACY_STATUS") != "private":
+        sys.exit("Upload requires explicit PRIVACY_STATUS=private")
+    if args.resume:
+        job = checked_job(args.resume)
+        if not (job / "studio").is_dir():
+            sys.exit("Resume requires a completed Studio export")
+    else:
+        JOBS.mkdir(exist_ok=True)
+        if JOBS.is_symlink():
+            sys.exit("Invalid jobs directory")
+        job = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-"), dir=JOBS))
+    os.set_inheritable(fd, True)
+    os.environ.update(PIPELINE_LOCK_FD=str(fd), PIPELINE_JOB=job.name,
+                      PYTHON=sys.executable, RESUME="1" if args.resume else "0")
+    os.execv("/bin/bash", ["bash", "scripts/stages.sh"])
+
+
+if __name__ == "__main__":
+    main()
