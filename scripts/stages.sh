@@ -76,6 +76,7 @@ if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ]; then
     run_ffmpeg concat-audio -y -f concat -safe 0 -i "$WORK/audio_concat.txt" -c copy "$WORK/voiceover.mp3"
 fi
 if [ "$RESUME" = 0 ]; then
+    run_step build_visual_plan.py
     run_step build_grid.py
     run_step build_zoom_clips.py
     run_ffmpeg concat-video -y -f concat -safe 0 -i "$WORK/video_concat.txt" -c copy "$WORK/video_timeline.mp4"

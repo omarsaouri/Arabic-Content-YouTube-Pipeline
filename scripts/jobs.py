@@ -63,7 +63,7 @@ def main() -> None:
         if args.continue_visual is not None:
             if (job / "studio").exists() or (job / "upload_result.json").exists():
                 sys.exit("Visual continuation cannot change an exported job")
-            for name in ("timeline.json", "voiceover.mp3", "script.json", "visual_plan.json"):
+            for name in ("timeline.json", "voiceover.mp3", "script.json"):
                 if not (job / name).is_file():
                     sys.exit(f"Visual continuation requires {name}")
     else:

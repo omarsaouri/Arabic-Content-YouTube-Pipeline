@@ -114,13 +114,14 @@ if Path(__file__).stem == os.getenv('PAUSE'):
             self.assertEqual(p.returncode, 17, err)
         job, = (self.root / "jobs").iterdir()
         before = (job / "steps").read_text()
-        for name in ("timeline.json", "voiceover.mp3", "script.json", "visual_plan.json"):
+        for name in ("timeline.json", "voiceover.mp3", "script.json"):
             (job / name).write_bytes(b"fixture")
         with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:
             _, err = p.communicate(timeout=10)
             self.assertEqual(p.returncode, 0, err)
         after = (job / "steps").read_text()
         self.assertEqual(after.count("generate_idea"), 1)
+        self.assertEqual(after.count("build_visual_plan"), 2)
         self.assertEqual(after.count("build_zoom_clips"), 2)
         self.assertTrue(after.endswith("studio\n"))
         with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:

@@ -58,10 +58,10 @@ each segment):
 This is a shape example only; its source and attribution are placeholders and
 must never be used as real provenance.
 
-The initial run creates the job and reaches `build_grid.py`; if the plan
-is absent it stops before rendering. The old `fetch_images.py` step is bypassed
-because it did not record exact source licenses for the grid. After sourcing
-images and the plan, run
+The initial run creates the job and reaches `build_visual_plan.py`; if the plan
+and reviewed package are absent it stops before rendering. The old
+`fetch_images.py` step is bypassed because it did not record exact source
+licenses for the grid. After sourcing images and the plan or package, run
 `SKIP_UPLOAD=1 ./run_pipeline.sh --continue-visual <id>` to finish that job
 under the production lock. `--continue-visual` rejects exported jobs and
 requires the earlier timeline, audio and script. It rebuilds the grid from
@@ -86,11 +86,71 @@ reminder fade, intro/outro and captions, and run `export_checks.check_export`.
 Then rerun continuation only before export or start a fresh fixture. Do not
 sign a review or upload from synthetic fixture evidence.
 
-Current integration gap: the Visual Director must populate a per-job plan
-manually after narration timing is available. Archive retrieval, rights
-verification, shot design, generation provenance for synthetic scenes, and an
-automated plan producer are separate work. This private-test contract accepts
-licensed archive images and sourced text cards only.
+## Script-bound reviewed story packages (OMA-15)
+
+Fresh jobs now run `build_visual_plan.py` immediately before `build_grid.py`.
+Place a reviewed package at `story_packages/<sha256-of-exact-script.json>/package.json`,
+with its local assets under that directory's `visual_assets/`. The directory
+name and both `script_sha256` fields must equal `sha256sum jobs/<id>/script.json`.
+Since a newly generated script is not known in advance, a fresh run without a
+matching reviewed package stops at this stage. Prepare the package after the
+script exists, then run `SKIP_UPLOAD=1 ./run_pipeline.sh --continue-visual <id>`
+on the held job. The locked continuation builds the plan from the matching
+package, or validates an existing explicit manual plan. Exported jobs remain
+immutable.
+
+The package is schema 1 with `script_sha256`, `review`, and `segments`. `review`
+contains `script_sha256`, nonempty `reviewer` and `reviewed_at`, and literal
+`rights_checked: true` and `safety_checked: true`. These are declarations from
+the actual reviewer, not fields that this code sets or independently verifies.
+The reviewer must verify every asset's license, factual claim, crop, visual
+safety, and absence of prohibited depictions. Only approved local assets may
+be copied into this package; no automatic retrieval or generation is performed.
+
+`segments` has exactly `sub0` through `sub7`, each with ten reviewed shots in
+order. Each shot has the OMA-14 fields above, except it uses `anchor` instead
+of `word_index`. `anchor` is a short exact phrase from the actual segment word
+stream, for example `"في هذه المدينة"`. It must match contiguous timed words
+uniquely within that shot's timing window; shot zero must match word zero.
+Repeated or late phrases hold the run. The code writes computed `word_index`
+values, the exact script and package hashes, and review metadata to the plan.
+The existing plan validator then checks all 80 shots, source fields, licenses,
+asset hashes, image dimensions, crops and timing before rendering. The plan
+is installed atomically; an existing plan is validated and never overwritten.
+An interrupted install may leave the copied `visual_assets` directory; retry
+only succeeds if it matches the same reviewed package byte for byte.
+
+Example package outline (illustrative values, never usable as real review):
+
+```json
+{
+  "schema": 1,
+  "script_sha256": "<hash of exact script.json bytes>",
+  "review": {
+    "script_sha256": "<same hash>",
+    "reviewer": "<reviewer identity>",
+    "reviewed_at": "<UTC timestamp>",
+    "rights_checked": true,
+    "safety_checked": true
+  },
+  "segments": {
+    "sub0": [{"id": "unique-id", "anchor": "<actual spoken words>",
+              "kind": "image", "asset": "visual_assets/example.jpg",
+              "sha256": "<exact asset hash>", "source": {"url": "<HTTPS source>",
+              "title": "<title>", "creator": "<creator>", "credit": "<credit>",
+              "license": "CC-BY-4.0", "license_url": "<HTTPS license>",
+              "claim": "<verified claim>"}}],
+    "sub1": [], "sub2": [], "sub3": [], "sub4": [], "sub5": [],
+    "sub6": [], "sub7": []
+  }
+}
+```
+
+The outline omits the remaining shots; the validator requires ten per segment,
+at least one image per segment, and all OMA-14 attribution fields. Local
+`story_packages/` is ignored by git to keep reviewed media out of code commits.
+Rollback is a revert of the OMA-15 code commit before deployment; retain any
+already-created job plans and Studio exports unchanged.
 This branch has no available ffmpeg/ffprobe or pinned Python environment, so
 the real media self-check and full private result remain pending.
 
