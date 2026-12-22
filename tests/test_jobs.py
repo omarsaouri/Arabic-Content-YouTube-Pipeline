@@ -331,11 +331,22 @@ from config import WORK
 for f in ("grid.png", "final_video.mp4", "visual_attribution.json", "timeline.json"):
     shutil.copyfile("fixture/" + f, WORK / f)
 """)
-        with self.launch(SKIP_UPLOAD="1") as p:
+        with self.launch("--prepare-only", SKIP_UPLOAD="1") as p:
             _, err = p.communicate(timeout=10)
             self.assertEqual(p.returncode, 0, err or next(self.root.glob("logs/*")).read_text())
         self.assertFalse((self.root / "inserts").exists())
         job, = (self.root / "jobs").iterdir()
+        self.assertTrue((job / "prepared_inputs.json").is_file())
+        self.assertFalse((job / "studio").exists())
+        with self.launch("--continue-visual", job.name, SKIP_UPLOAD="1") as p:
+            _, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0, err or next(self.root.glob("logs/*")).read_text())
+        steps = (job / "steps").read_text()
+        for stage in ("synthesize_audio", "build_visual_plan"):
+            self.assertEqual(steps.count(stage + "\n"), 1)
+        self.assertTrue((job / "writer.txt").is_file())
+        self.assertTrue((job / "studio/manifest.json").is_file())
+        self.assertFalse((self.root / "inserts").exists())
         with self.launch("--resume", job.name) as p:
             _, err = p.communicate(timeout=10)
             self.assertNotEqual(p.returncode, 0, err)
@@ -351,3 +362,5 @@ for f in ("grid.png", "final_video.mp4", "visual_attribution.json", "timeline.js
                 self.assertEqual(p.returncode, 0, err or next(self.root.glob("logs/*")).read_text())
         self.assertEqual((self.root / "inserts").read_text(), "connect\n")
         self.assertEqual(json.loads(history.read_text())["topics"], ["Petra", "Suez Canal"])
+        self.assertEqual(json.loads((self.root / "state/uploads.json").read_text())[job.name]["stage"],
+                         "recorded")

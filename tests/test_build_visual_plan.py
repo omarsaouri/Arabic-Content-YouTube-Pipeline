@@ -69,6 +69,10 @@ class ReviewedPackage(unittest.TestCase):
         self.package["segments"]["sub0"][1]["text"] = "حكاية مختلفة 0 1"
         self.save()
         self.assertEqual(build_visual_plan.build(self.job, self.packages)["plan_sha256"], result["plan_sha256"])
+        (self.package_dir / "package.json").unlink()
+        with self.assertRaisesRegex(ValueError, "package changed"):
+            build_visual_plan.build(self.job, self.packages)
+        self.assertEqual((self.job / "visual_plan.json").read_bytes(), before)
 
     def test_mismatch_missing_and_review_hold(self) -> None:
         cases = [lambda: self.package.update(script_sha256="0" * 64),

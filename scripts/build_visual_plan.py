@@ -61,7 +61,7 @@ def build(job: Path, package_root: Path = PACKAGES) -> dict:
             if (package_root.is_symlink() or package_file.parent.is_symlink()
                     or package_file.is_symlink()):
                 raise ValueError("Reviewed package path is unsafe")
-            if package_file.exists() and visual_plan.digest(package_file) != plan["package_sha256"]:
+            if not package_file.is_file() or visual_plan.digest(package_file) != plan["package_sha256"]:
                 raise ValueError("Reviewed package changed after plan creation")
         return result
     script_hash = visual_plan.digest(script_path)
