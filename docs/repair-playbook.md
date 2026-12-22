@@ -150,3 +150,17 @@ marked as examples.
 - Check: `doctor.sh --offline` runs these query regressions, and
   `tests/test_fetch_licensed_visuals.py` exercises positive 1755/2023 packages
   plus mismatched subject, place, date and too few assets.
+
+## Place suffix and underscore year were missed (observed, 22 Dec 2026)
+
+- Symptom: an image for a different named location or an earlier event date
+  passed the metadata filter.
+- Exact examples: `Earthquake in Lisbon Falls 1755` passed for Lisbon, and
+  `Earthquake in Lisbon 1755 (1531_version)` passed for the 1755 event.
+- Cause: a substring check accepted Lisbon before a second capitalized place
+  token; regex `\b` did not see a boundary between `1531` and `_version`.
+- Fix: require the complete place after a location preposition, including
+  multiword names, and extract dates using digit boundaries rather than `\b`.
+- Check: doctor rejects both bad prompts and accepts New York; the visual
+  fixture rejects both bad metadata records and builds complete plans for
+  Lisbon, New York and Marrakesh examples.

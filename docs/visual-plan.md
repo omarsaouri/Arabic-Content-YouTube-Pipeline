@@ -177,7 +177,10 @@ It accepts only files whose Commons metadata records a supported
 CC license and canonical license URL, artist, credit, description, HTTPS file
 page and image URL. Both the title and description must independently name
 the subject and place, and the event year when given. Other historical or
-current years and conflicting named locations reject a candidate. It rejects
+current years and conflicting named locations reject a candidate. Place names
+must match completely after a location preposition: Lisbon Falls does not
+match Lisbon, while New York matches as two words. Years followed by an
+underscore suffix still count as dates. It rejects
 named sensitive or synthetic subjects and files too small
 or visually uniform for distinct details. Every segment uses four source
 images and six nonoverlapping left/right detail views, timed to ten actual

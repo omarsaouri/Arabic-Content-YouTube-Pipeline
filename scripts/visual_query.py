@@ -11,7 +11,9 @@ GENERIC_PLACE = {"sunset", "sunrise", "skyline", "street", "city", "town", "vill
 GENERIC_SUBJECT = {"sunset", "sunrise", "skyline", "street", "city", "town", "village",
                    "view", "photo", "image", "picture", "scene", "landmark", "old",
                    "ancient", "historic", "historical", "aerial", "architecture"}
-YEAR = re.compile(r"\b\d{3,4}\b")
+# Underscores are word characters to regex \b, but Commons filenames often
+# append `_version` to a year. Match digit boundaries instead.
+YEAR = re.compile(r"(?<!\d)\d{3,4}(?!\d)")
 PLACE = re.compile(r"[A-Z][A-Za-zÀ-ÿ'-]*(?: [A-Z][A-Za-zÀ-ÿ'-]*){0,2}\Z")
 SUBJECT = re.compile(r"[A-Za-z][A-Za-z'-]*(?: [A-Za-z][A-Za-z'-]*){0,2}\Z")
 
@@ -19,6 +21,21 @@ SUBJECT = re.compile(r"[A-Za-z][A-Za-z'-]*(?: [A-Za-z][A-Za-z'-]*){0,2}\Z")
 def whole(text: str, phrase: str) -> bool:
     return re.search(rf"(?<![A-Za-z]){re.escape(phrase)}(?![A-Za-z])", text,
                      flags=re.IGNORECASE) is not None
+
+
+def place_match(text: str, place: str) -> bool:
+    """Require a complete place after a location preposition.
+
+    `Lisbon` must not match `Lisbon Falls`, and `New York` must match as a
+    complete multiword name. Generic trailing prose starts lowercase.
+    """
+    pattern = (rf"(?i:(?<![A-Za-z])(?:in|at|near)\s+(?:the\s+)?"
+               rf"{re.escape(place)})(?=$|[^A-Za-z0-9_-])")
+    for match in re.finditer(pattern, text):
+        remainder = text[match.end():]
+        if not re.match(r"\s+[A-Z][A-Za-zÀ-ÿ'-]*(?=$|[^A-Za-zÀ-ÿ])", remainder):
+            return True
+    return False
 
 
 def validate(prompt: str, value: object) -> dict:
@@ -33,7 +50,7 @@ def validate(prompt: str, value: object) -> dict:
         raise ValueError("Visual subject is absent, ambiguous or generic")
     if (not isinstance(place, str) or not PLACE.fullmatch(place)
             or any(token.casefold() in GENERIC_PLACE for token in place.split())
-            or not whole(prompt, place)):
+            or not place_match(prompt, place)):
         raise ValueError("Visual place is absent, ambiguous or generic")
     if not whole(prompt, f"{subject} in {place}"):
         raise ValueError("Visual prompt must say '<subject> in <place>' explicitly")

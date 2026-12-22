@@ -38,8 +38,8 @@ PYTHONPATH="$PWD/scripts" PATH=/Users/omarsaouri/Coding/Arabic-Content-YouTube-P
 git diff --check
 ```
 
-Doctor and syntax checks passed; the latest full suite passed 84 tests in
-19.127 seconds. The
+Doctor and syntax checks passed; the latest full suite passed 85 tests in
+20.902 seconds. The
 non-master launcher rejection returned 2 without creating a job. Git's diff
 check passed. The Mac CLI discovery check found no `claude`, `codex`,
 `antigravity`, `gemini`, or `gh` command on the runner PATH; no login was tried.
@@ -69,6 +69,12 @@ This conservative match may pause a genuine story when Commons metadata is
 sparse. In that case, a human-reviewed exact-script package remains the
 existing recovery path. The latest test count and commit are reported in the
 task completion note.
+
+Third Chief review correction: complete place matching rejects “Lisbon Falls”
+for Lisbon, and year extraction detects `1531_version` beside the expected
+1755 date. Positive single and multiword place fixtures, including New York,
+still build full 80-shot plans. Doctor includes both regressions. The latest
+full suite count is reported in the task completion note.
 
 Rollback before merge: delete this worktree/branch after preserving the commit
 reference. After merge: revert the OMA-18 commits in reverse order, leaving job directories,

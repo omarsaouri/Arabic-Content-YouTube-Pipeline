@@ -82,7 +82,7 @@ def candidate(page: dict, evidence: dict) -> tuple[str, dict] | None:
         f"{title} {description}", flags=re.IGNORECASE)
         if name.casefold() not in GENERIC}
     place_tokens = {part.casefold() for part in place.split()}
-    if (any(not visual_query.whole(field, subject) or not visual_query.whole(field, place)
+    if (any(not visual_query.whole(field, subject) or not visual_query.place_match(field, place)
             or (expected_year is not None and expected_year not in
                 {int(token) for token in visual_query.YEAR.findall(field)})
             for field in (title, description))

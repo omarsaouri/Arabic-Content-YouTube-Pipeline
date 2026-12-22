@@ -38,8 +38,9 @@ class Commons:
             segment = self.searches
             self.searches += 1
             parts = kwargs.get("params", {}).get("gsrsearch", "fortress Lisbon").split()
-            subject, place = parts[:2]
-            year = next((part for part in parts[2:] if part.isdigit()), "")
+            parts = [part for part in parts if part != "filetype:bitmap"]
+            year = parts.pop() if parts[-1].isdigit() else ""
+            subject, place = parts[0], " ".join(parts[1:])
             subject = self.bad_subject or subject
             place = self.bad_place or place
             year = str(self.bad_year) if self.bad_year is not None else year
@@ -161,7 +162,8 @@ class LicensedVisuals(unittest.TestCase):
 
     def test_historical_and_current_packages_and_wrong_matches(self):
         for subject, place, year in (("earthquake", "Lisbon", 1755),
-                                     ("flood", "Marrakesh", 2023)):
+                                     ("flood", "Marrakesh", 2023),
+                                     ("earthquake", "New York", 1755)):
             with self.subTest(year=year):
                 self.set_all_evidence(subject, place, year)
                 for bad in ({"bad_year": 1531 if year == 1755 else 2021},
@@ -175,6 +177,29 @@ class LicensedVisuals(unittest.TestCase):
                 (self.job / "visual_plan.json").unlink()
                 import shutil
                 shutil.rmtree(self.job / "visual_assets")
+
+    def test_complete_place_and_underscore_year(self):
+        client = Commons()
+        page = next(iter(client.get(visuals.API).json()["query"]["pages"].values()))
+        evidence = visual_query.validate("earthquake in Lisbon 1755 archive photograph",
+            {"subject_en": "earthquake", "place_en": "Lisbon", "event_year": 1755})
+        for value in ("Earthquake in Lisbon Falls 1755",
+                      "Earthquake in Lisbon 1755 (1531_version)"):
+            page["title"] = "File:" + value + ".jpg"
+            page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = value
+            self.assertIsNone(visuals.candidate(page, evidence), value)
+        page["title"] = "File:Earthquake in Lisbon 1755.jpg"
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
+            "Earthquake in Lisbon 1755")
+        self.assertIsNotNone(visuals.candidate(page, evidence))
+        multi = visual_query.validate("earthquake in New York 1755 archive photograph",
+            {"subject_en": "earthquake", "place_en": "New York", "event_year": 1755})
+        page["title"] = "File:Earthquake in New York 1755.jpg"
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
+            "Earthquake in New York 1755")
+        self.assertIsNotNone(visuals.candidate(page, multi))
+        with self.assertRaisesRegex(ValueError, "place"):
+            visual_query.validate("earthquake in Lisbon Falls 1755 archive photograph", evidence)
 
     def test_ambiguous_prompts_and_fresh_script_validation_hold(self):
         narration = "هذا خبر قصير. لكن ما حدث بعده غيّر كل شيء بشكل جذري ومفاجئ للجميع. لماذا؟"
@@ -194,7 +219,7 @@ class LicensedVisuals(unittest.TestCase):
                       {"subject_en": "skyline", "place_en": "Lisbon", "event_year": None}):
             with self.assertRaises(ValueError):
                 visual_query.validate("Sunset over fortress in Lisbon", value)
-        with self.assertRaisesRegex(ValueError, "must say"):
+        with self.assertRaisesRegex(ValueError, "place"):
             visual_query.validate("Sunset over Lisbon fortress",
                 {"subject_en": "fortress", "place_en": "Lisbon", "event_year": None})
         with self.assertRaisesRegex(ValueError, "1000"):

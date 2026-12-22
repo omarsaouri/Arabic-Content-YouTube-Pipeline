@@ -63,10 +63,14 @@ sys.path.insert(0, sys.argv[1])
 from visual_query import validate
 good = {"subject_en": "earthquake", "place_en": "Lisbon", "event_year": 1755}
 assert validate("earthquake in Lisbon 1755 archive photograph", good) == good
+multi = {"subject_en": "earthquake", "place_en": "New York", "event_year": 1755}
+assert validate("earthquake in New York 1755 archive photograph", multi) == multi
 for prompt, evidence in (
     ("Sunset over fortress", {"subject_en": "fortress", "place_en": "Sunset", "event_year": None}),
     ("Lisbon earthquake 1531", good),
     ("skyline in Marrakesh 2023", {"subject_en": "flood", "place_en": "Marrakesh", "event_year": 2023}),
+    ("earthquake in Lisbon Falls 1755", good),
+    ("earthquake in Lisbon 1755 (1531_version)", good),
 ):
     try:
         validate(prompt, evidence)
