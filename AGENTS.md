@@ -5,9 +5,10 @@
 Run from this checkout, with no system Python, Homebrew path, or old `.venv`:
 
 ```sh
-./scripts/setup.sh
+./scripts/setup.sh # only when the shared project prefix is inaccessible
+export TOOLCHAIN="/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/.toolchain/bin"
 ./scripts/doctor.sh --offline
-export TOOLCHAIN="$PWD/.toolchain"
+TOOLCHAIN="${TOOLCHAIN%/bin}"
 export PATH="$TOOLCHAIN/bin:$PATH"
 PYTHONPATH="$PWD/scripts" "$TOOLCHAIN/bin/python" -m unittest discover -s tests -v
 SKIP_UPLOAD=1 PRIVACY_STATUS=private ./run_pipeline.sh --prepare-only
@@ -122,3 +123,19 @@ Implement and **manually verify each stage in isolation** before wiring it into 
 ## Definition of done
 
 The pipeline is ready to hand back to the user when: all 7 stages have been individually verified per the build order above, a full end-to-end manual run produces a video the user is satisfied with (grid layout, zoom timing, caption sync, voice quality, recognition and fresh angle), the upload defaults to private, secrets are gitignored and never appear in any commit, and the schedule gate has been respected. Report what was verified and whether launch approval is still pending.
+
+## OMA-18 private trial candidate
+
+For an explicit Chief-authorized trial after this branch is tested and merged
+to clean master, run one command on the Mac:
+
+```sh
+./scripts/private_fresh_test.sh
+```
+
+It checks clean master, renders one new job without upload, validates the exact
+Studio export with the full deterministic media checks, then resumes precisely
+that job for one private insert under the existing pending/confirmed ledger.
+Never clear a pending receipt to force a retry. Do not run this command in the
+agent runner or before the Chief authorizes a live private trial. The ordinary
+signed-review gate still applies outside this explicit private test path.

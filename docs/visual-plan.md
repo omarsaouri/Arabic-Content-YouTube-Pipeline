@@ -162,3 +162,22 @@ Rollback before deployment: revert the OMA-14 commit on the development
 branch. After any deployment, retain every job, Studio export, review file,
 and upload ledger entry; an exported manifest must never be rewritten or
 resumed through a different renderer version.
+
+## Automatic licensed plan for a fresh job (OMA-18 candidate)
+
+When an exact-script reviewed package is absent, `build_visual_plan.py` asks
+Wikimedia Commons for four bitmap files per segment using the script's English
+visual prompt. It accepts only files whose Commons metadata records a supported
+CC license and canonical license URL, artist, credit, description, HTTPS file
+page and image URL, and a match to at least two specific prompt terms including
+the first. It rejects named sensitive or synthetic subjects and files too small
+or visually uniform for distinct details. Every segment uses four source
+images and six nonoverlapping left/right detail views, timed to ten actual
+spoken words. The plan binds hashes of the script, timeline and exact asset
+bytes; all 80 moments pass the existing validator before an atomic install.
+An insufficient match, rights record, or suitable asset stops the job before
+rendering and upload. Existing explicit plans and matching reviewed packages
+remain authoritative. Attribution and required credits flow into the Studio
+export and description. Commons metadata is not an independent rights/facts or
+visual-safety review. The separate signed review remains required for ordinary
+uploads; a private trial can use only the exact-job deterministic check path.

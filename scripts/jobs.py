@@ -83,6 +83,8 @@ def main() -> None:
                       PYTHON=sys.executable, RESUME="1" if args.resume is not None else "0",
                       RESUME_VISUAL="1" if args.continue_visual is not None else "0",
                       PREPARE_ONLY="1" if args.prepare_only else "0")
+    if args.resume is None and args.continue_visual is None:
+        print(f"JOB_CREATED: {job.name}", flush=True)
     os.execv("/bin/bash", ["bash", "scripts/stages.sh"])
 
 

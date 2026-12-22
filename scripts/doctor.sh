@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 set -u
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TOOLCHAIN="${TOOLCHAIN:-$PROJECT_DIR/.toolchain}"
+SHARED_TOOLCHAIN="$(cd "$PROJECT_DIR/../.." && pwd)/.toolchain"
+TOOLCHAIN="${TOOLCHAIN:-$SHARED_TOOLCHAIN}"
+TOOLCHAIN="${TOOLCHAIN%/bin}"
+if [ ! -x "$TOOLCHAIN/bin/python" ] && [ -x "$PROJECT_DIR/.toolchain/bin/python" ]; then
+    TOOLCHAIN="$PROJECT_DIR/.toolchain"
+fi
 FAILURES=0
 fail() { printf 'FAIL: %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
 pass() { printf 'PASS: %s\n' "$1"; }
 case "$TOOLCHAIN" in
-    "$PROJECT_DIR"/.toolchain|"$PROJECT_DIR"/.toolchain/*) ;;
-    *) fail "TOOLCHAIN must be inside $PROJECT_DIR/.toolchain; run scripts/setup.sh" ;;
+    "$SHARED_TOOLCHAIN"|"$PROJECT_DIR/.toolchain") ;;
+    *) fail "TOOLCHAIN must be the shared or local .toolchain prefix; run scripts/setup.sh" ;;
 esac
 for tool in python pip ffmpeg ffprobe; do
     if [ ! -x "$TOOLCHAIN/bin/$tool" ]; then
@@ -49,7 +54,10 @@ PY
 fi
 if [ -x "$TOOLCHAIN/bin/pip" ]; then
     pip_version="$($TOOLCHAIN/bin/pip --version 2>&1)"
-    case "$pip_version" in *"pip 25.3 "*) pass "$pip_version";; *) fail "pip 25.3 required ($pip_version); run scripts/setup.sh";; esac
+    case "$pip_version" in
+        *"pip 25.3 "*|*"pip 26.3.1 "*) pass "$pip_version";;
+        *) fail "tested pip 25.3 or shared 26.3.1 required ($pip_version); run scripts/setup.sh";;
+    esac
 fi
 if [ -x "$TOOLCHAIN/bin/ffmpeg" ]; then
     version="$($TOOLCHAIN/bin/ffmpeg -version 2>&1 | head -1)"

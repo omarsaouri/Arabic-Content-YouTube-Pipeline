@@ -56,6 +56,10 @@ def validate(job: Path, timeline: list[dict]) -> dict:
     plan = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(plan, dict) or plan.get("schema") != 1 or not isinstance(plan.get("segments"), dict):
         raise ValueError("Invalid visual plan schema")
+    if "auto_source" in plan and (plan.get("auto_source") != "Wikimedia Commons metadata"
+            or plan.get("script_sha256") != digest(job / "script.json")
+            or plan.get("timeline_sha256") != digest(job / "timeline.json")):
+        raise ValueError("Automated visual plan no longer matches script or timing")
     if set(plan["segments"]) != set(STORY_KEYS):
         raise ValueError("Visual plan needs sub0 through sub7 exactly")
     entries = {e["key"]: e for e in timeline}

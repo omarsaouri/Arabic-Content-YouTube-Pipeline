@@ -6,10 +6,15 @@ unset OPENAI_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN GEMINI_API_KEY GOOGL
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 # --- Explicit environment (cron/launchd don't source your shell rc files) ---
-TOOLCHAIN="${TOOLCHAIN:-$PROJECT_DIR/.toolchain}"
+SHARED_TOOLCHAIN="$(cd "$PROJECT_DIR/../.." && pwd)/.toolchain"
+TOOLCHAIN="${TOOLCHAIN:-$SHARED_TOOLCHAIN}"
+TOOLCHAIN="${TOOLCHAIN%/bin}"
+if [ ! -x "$TOOLCHAIN/bin/python" ] && [ -x "$PROJECT_DIR/.toolchain/bin/python" ]; then
+    TOOLCHAIN="$PROJECT_DIR/.toolchain"
+fi
 case "$TOOLCHAIN" in
-    "$PROJECT_DIR"/.toolchain|"$PROJECT_DIR"/.toolchain/*) ;;
-    *) echo "FAIL: TOOLCHAIN must be inside this worktree's .toolchain" >&2; exit 2 ;;
+    "$SHARED_TOOLCHAIN"|"$PROJECT_DIR/.toolchain") ;;
+    *) echo "FAIL: TOOLCHAIN must be the shared or local .toolchain prefix" >&2; exit 2 ;;
 esac
 export TOOLCHAIN PATH="$TOOLCHAIN/bin:$HOME/.nvm/versions/node/v24.24.0/bin:/usr/bin:/bin"
 export PYTHONIOENCODING=utf-8          # Arabic in logs on a cp1252 console
@@ -20,8 +25,8 @@ if [ "${PRIVACY_STATUS+x}" = x ]; then caller_privacy="$PRIVACY_STATUS"; fi
 # .env may define provider keys; none may reach mkdir, Python or later stages.
 unset OPENAI_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN GEMINI_API_KEY GOOGLE_API_KEY
 case "$TOOLCHAIN" in
-    "$PROJECT_DIR"/.toolchain|"$PROJECT_DIR"/.toolchain/*) ;;
-    *) echo "FAIL: TOOLCHAIN must be inside this worktree's .toolchain" >&2; exit 2 ;;
+    "$SHARED_TOOLCHAIN"|"$PROJECT_DIR/.toolchain") ;;
+    *) echo "FAIL: TOOLCHAIN must be the shared or local .toolchain prefix" >&2; exit 2 ;;
 esac
 export PATH="$TOOLCHAIN/bin:$HOME/.nvm/versions/node/v24.24.0/bin:/usr/bin:/bin"
 if [ "${caller_skip+x}" = x ]; then export SKIP_UPLOAD="$caller_skip"; fi

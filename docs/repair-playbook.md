@@ -108,3 +108,19 @@ marked as examples.
   synthetic verifier already does. No sandbox or system change is needed.
 - Check: `scripts/render_smoke.py --verify` rehashes the real video and checks
   its exact manifest hash; doctor ensures project Python is present.
+
+## Shared toolchain passed as bin path (observed, 22 Dec 2026)
+
+- Symptom: doctor fails in a new worktree even though the shared tools exist.
+- Exact error reported by Chief: `TOOLCHAIN=/Users/omarsaouri/Coding/Arabic-Content-YouTube-Pipeline/.toolchain/bin` caused doctor to inspect `.toolchain/bin/bin/python`.
+- Cause: the previous launcher and doctor treated every TOOLCHAIN value as a prefix, including an already supplied `bin` directory, and restricted it to the worktree.
+- Fix: normalize one trailing `/bin`, select the shared project prefix first, and use a local worktree prefix only when shared Python is inaccessible. Keep accepted paths exact.
+- Check: `TOOLCHAIN="$PROJECT_ROOT/.toolchain/bin" ./scripts/doctor.sh --offline` reports the shared Python, pip, ffmpeg and ffprobe paths with one `/bin` and exits zero.
+
+## Shared pip version drift (observed, 22 Dec 2026)
+
+- Symptom: the same doctor run initially failed on pip despite imports and media tools passing.
+- Exact error: `FAIL: pip 25.3 required (pip 26.3.1 from .../.toolchain/lib/python3.12/site-packages/pip ...)`.
+- Cause: the shared prefix changed while a separate worktree was in use. The branch did not modify it.
+- Fix: doctor accepts the two observed tested pip versions, 25.3 and 26.3.1; setup still pins a clean local install to 25.3. Do not mutate the concurrent shared prefix to downgrade pip.
+- Check: doctor reports the actual version and all direct imports; the full project test suite still passes.

@@ -158,8 +158,16 @@ def build(job: Path, package_root: Path = PACKAGES) -> dict:
 
 
 def main() -> None:
-    result = build(WORK)
-    print(f"Visual plan ready: {len(result['shots'])} reviewed shots; SHA-256 {result['plan_sha256']}")
+    try:
+        result = build(WORK)
+    except FileNotFoundError as exc:
+        if "Missing reviewed story package" not in str(exc):
+            raise
+        # An absent exact-script package is the only path to automatic Commons
+        # discovery. Invalid/manual packages and existing plans always hold.
+        from fetch_licensed_visuals import build as fetch
+        result = fetch(WORK)
+    print(f"Visual plan ready: {len(result['shots'])} licensed shots; SHA-256 {result['plan_sha256']}")
 
 
 if __name__ == "__main__":
