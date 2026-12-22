@@ -181,7 +181,6 @@ def validate_script(script: object) -> dict:
 def main() -> None:
     idea = json.loads((WORK / "idea.json").read_text(encoding="utf-8"))
 
-    last_error: ValueError | None = None
     for attempt in range(1, SCRIPT_GEN_ATTEMPTS + 1):
         features = choose_structural_features()
         print(f"Structural features (attempt {attempt}/{SCRIPT_GEN_ATTEMPTS}): "
@@ -202,13 +201,12 @@ def main() -> None:
         try:
             script = validate_script(ask_json(prompt, record_writer=True))
             break
-        except ValueError as e:
-            last_error = e
-            print(f"Script attempt {attempt}/{SCRIPT_GEN_ATTEMPTS} rejected: {e}")
+        except ValueError:
+            print(f"Script attempt {attempt}/{SCRIPT_GEN_ATTEMPTS} failed validation")
     else:
         raise ValueError(
-            f"script generation failed validation after {SCRIPT_GEN_ATTEMPTS} attempts: {last_error}"
-        ) from last_error
+            f"script generation failed validation after {SCRIPT_GEN_ATTEMPTS} attempts"
+        ) from None
 
     (WORK / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
     words = sum(len(s["narration"].split()) for s in script["subtopics"])

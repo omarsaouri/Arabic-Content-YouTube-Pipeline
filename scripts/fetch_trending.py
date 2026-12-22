@@ -2,7 +2,7 @@
 readers/viewers are actually looking at right now, as advisory inspiration only.
 
 See docs/improvement-plan.md §1. This is NOT a required pipeline artifact — it feeds
-generate_idea.py's prompt as inspiration; the novelty floor still gates quality
+generate_idea.py's prompt as inspiration; the topic floor still gates quality
 independently of whether this data is available.
 """
 import datetime
@@ -18,7 +18,7 @@ import truststore
 # corporate proxy whose root CA is in the Windows store but not in certifi.
 truststore.inject_into_ssl()
 
-WORK = pathlib.Path("work")
+from config import WORK
 TOKEN_PATH = pathlib.Path("secrets/youtube_token.json")
 
 ATTEMPTS = 3          # bounded retries, per source — never a while-true loop
@@ -71,7 +71,7 @@ def fetch_wikimedia_trending() -> list[dict]:
             break
         except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
             print(f"  wikimedia trending failed (attempt {attempt}/{ATTEMPTS}): "
-                  f"{type(exc).__name__}: {exc}", file=sys.stderr)
+                  f"{type(exc).__name__}", file=sys.stderr)
             if attempt < ATTEMPTS:
                 time.sleep(BACKOFF * attempt)
     else:
@@ -115,7 +115,7 @@ def fetch_youtube_trending() -> list[dict]:
         creds.refresh(Request())
         youtube = build("youtube", "v3", credentials=creds)
     except (OSError, ValueError, KeyError, ImportError) as exc:
-        print(f"TRENDING: YouTube credential setup failed: {type(exc).__name__}: {exc}",
+        print(f"TRENDING: YouTube credential setup failed: {type(exc).__name__}",
               file=sys.stderr)
         return []
 
@@ -135,7 +135,7 @@ def fetch_youtube_trending() -> list[dict]:
                 break
             except HttpError as exc:
                 print(f"  youtube trending [{region}] failed (attempt {attempt}/{ATTEMPTS}): "
-                      f"{exc.status_code} {exc.reason}", file=sys.stderr)
+                      f"{exc.status_code}", file=sys.stderr)
                 if attempt < ATTEMPTS:
                     time.sleep(BACKOFF * attempt)
         else:
@@ -149,12 +149,17 @@ def main() -> None:
     # ponytail-noted carve-out (see CLAUDE.md constraint #6 and improvement-plan.md §1
     # "The one deliberate exception"): trending data is advisory enrichment, not
     # required content. Unlike a missing image or broken captions, an absent trending
-    # signal doesn't produce broken output — generate_idea.py's novelty/watchability
+    # signal doesn't produce broken output — generate_idea.py's topic quality
     # floor gates quality independently of whether this ran. So each source degrades
     # loudly-but-non-fatally, and this stage ALWAYS exits 0. This is a narrow, named
     # exception — not a template for silent fallbacks elsewhere in the pipeline.
     wiki_items = fetch_wikimedia_trending()
-    yt_items = fetch_youtube_trending()
+    try:
+        yt_items = fetch_youtube_trending()
+    except Exception as exc:
+        # Never let an OAuth error dump its payload to the stage log.
+        print(f"TRENDING: YouTube unavailable ({type(exc).__name__})", file=sys.stderr)
+        yt_items = []
     trending = wiki_items + yt_items
 
     if not trending:
@@ -164,7 +169,7 @@ def main() -> None:
     (WORK / "trending.json").write_text(
         json.dumps(trending, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Trending fetched: {len(wiki_items)} wikimedia, {len(yt_items)} youtube "
-          f"({len(trending)} total) -> work/trending.json")
+          f"({len(trending)} total) -> {WORK}/trending.json")
 
 
 def _self_check() -> None:

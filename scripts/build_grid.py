@@ -5,7 +5,7 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps, features as pil_features
 
-WORK = pathlib.Path("work")
+from config import WORK
 IMG_DIR = WORK / "images"
 FONT_PATH = "assets/fonts/Cairo.ttf"
 FONT_WEIGHT = "Bold"                           # named instance of the Cairo variable font
@@ -87,7 +87,7 @@ def main() -> None:
 
     canvas.save(WORK / "grid.png")
     (WORK / "bubble_positions.json").write_text(json.dumps(positions, indent=2), encoding="utf-8")
-    print(f"Grid built: work/grid.png ({CANVAS_W}x{CANVAS_H}, {len(subs)} bubbles)")
+    print(f"Grid built: {WORK}/grid.png ({CANVAS_W}x{CANVAS_H}, {len(subs)} bubbles)")
 
 
 def _self_check() -> None:

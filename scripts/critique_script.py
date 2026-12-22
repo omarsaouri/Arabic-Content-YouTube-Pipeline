@@ -117,15 +117,15 @@ def validate_verdict(verdict: object) -> dict:
         raise ValueError(f"expected a JSON object, got {type(verdict).__name__}")
     scores = verdict.get("scores")
     if not isinstance(scores, dict):
-        raise ValueError(f"verdict missing 'scores' object: {verdict!r}")
+        raise ValueError("verdict missing scores object")
     missing = set(AXES) - set(scores)
     if missing:
         raise ValueError(f"verdict scores missing axes: {sorted(missing)}")
     for axis in AXES:
         val = scores[axis]
         if type(val) not in (int, float) or not (1 <= val <= 5):
-            raise ValueError(f"axis {axis!r} score {val!r} out of range 1-5")
-    return verdict
+            raise ValueError(f"axis {axis!r} score out of range 1-5")
+    return dict(verdict, scores={axis: scores[axis] for axis in AXES})
 
 
 def judge(prompt: str) -> dict:

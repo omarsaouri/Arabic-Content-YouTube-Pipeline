@@ -57,6 +57,23 @@ class Models(unittest.TestCase):
                 self.assertIn("failure=" + reason, log.getvalue())
             self.assertNotIn("sensitive", log.getvalue())
 
+    def test_failed_status_and_empty_output(self) -> None:
+        def empty(cmd: list, **kwargs: object) -> subprocess.CompletedProcess:
+            if "auth" in cmd:
+                return self.fake(cmd, **kwargs)
+            if "login" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "", "Logged in using an API key: sensitive")
+            self.assertEqual(cmd[0], "claude")
+            return subprocess.CompletedProcess(cmd, 0, "", "sensitive")
+
+        with patch("models.subprocess.run", side_effect=empty) as cli, redirect_stderr(io.StringIO()) as log:
+            with self.assertRaises(models.ModelError):
+                models.ask_json("fixture prompt")
+            self.assertEqual(cli.call_count, 5)
+            self.assertEqual(log.getvalue().count("failure=empty"), 2)
+            self.assertIn("failure=auth", log.getvalue())
+            self.assertNotIn("sensitive", log.getvalue())
+
     def test_spend_refusal(self) -> None:
         with patch("models.subprocess.run", self.fake):
             self.auth = "api_key"

@@ -4,7 +4,7 @@ import pathlib
 import subprocess
 import sys
 
-WORK = pathlib.Path("work")
+from config import WORK
 CLIPS_DIR = WORK / "clips"
 
 FPS = 30

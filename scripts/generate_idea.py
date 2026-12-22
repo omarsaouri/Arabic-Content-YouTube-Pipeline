@@ -86,7 +86,6 @@ def main() -> None:
     trending_titles = [t.get("title", "") for t in trending if isinstance(t, dict) and t.get("title")]
     trending_str = "; ".join(trending_titles) if trending_titles else "(none available)"
 
-
     context = {"history": used, "trends": trending_str}
     candidates = validate_candidates(ask_json(
         CANDIDATE_PROMPT + json.dumps(context, ensure_ascii=False), research=True)["candidates"])

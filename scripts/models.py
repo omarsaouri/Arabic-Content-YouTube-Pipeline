@@ -37,7 +37,10 @@ def invoke(cmd: list[str], cwd: Path, prompt: str = "") -> str:
                             capture_output=True, timeout=CLI_TIMEOUT if prompt else 20)
     if result.returncode:
         raise ModelError(classify(result.stderr + "\n" + result.stdout))
-    return result.stdout or (result.stderr if not prompt else "")
+    if not result.stdout.strip() and cmd[0] == "claude":
+        category = classify(result.stderr)
+        raise ModelError("empty" if category == "cli" else category)
+    return result.stdout if result.stdout.strip() else result.stderr
 
 
 def attempt(provider: str, prompt: str, research: bool, cwd: Path) -> dict:
@@ -102,7 +105,7 @@ def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None,
             except OSError:
                 reason = "local_io"
             print(f"model provider={provider} attempt={n} failure={reason}", file=sys.stderr)
-            if reason not in ("timeout", "network", "service", "invalid_json") or n == attempts:
+            if reason not in ("timeout", "network", "service", "invalid_json", "empty") or n == attempts:
                 break
             time.sleep(CLI_BACKOFF)
     raise ModelError("Subscription model attempts exhausted")

@@ -16,7 +16,7 @@ from config import POLLINATIONS_MIN_INTERVAL
 # corporate proxy whose root CA is in the Windows store but not in certifi.
 truststore.inject_into_ssl()
 
-WORK = pathlib.Path("work")
+from config import WORK
 IMG_DIR = WORK / "images"
 
 MIN_PIXELS = 400             # below this the bubble is mush once zoomed to 1.9x

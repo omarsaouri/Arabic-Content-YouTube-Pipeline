@@ -7,7 +7,7 @@ import sys
 
 from PIL import Image, ImageFont
 
-WORK = pathlib.Path("work")
+from config import WORK
 WORDS_PER_LINE = 10
 MAX_LINE_GAP = 0.8       # seconds of silence that force a new caption line
 
