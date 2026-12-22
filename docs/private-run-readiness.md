@@ -18,13 +18,20 @@ quality have not been live-verified here.
 `scripts/accounts.py` provides a shared SQLite accounting gate for the $150
 OpenAI monthly cutoff in Africa/Casablanca calendar months. It accepts actual
 setup, production and retry charges with stable event IDs; replay is idempotent.
-An authoritative account total must be reconciled before reservations. Each
+An authoritative account total must be reconciled before reservations. Only
+charges explicitly named as covered by a proven account snapshot stop adding
+to that total. Replaying an unchanged snapshot never expands coverage. Each
 possible API call needs a known maximum charge reserved under a write lock;
 parallel callers cannot both spend the last allowance. Unknown charges and
 unverified totals block further API spending. A charge above its reservation is
-recorded and disables further spending. Ledger data is ignored by Git.
+recorded and puts a durable spending hold in place until a newer account total
+explicitly covers it. A settled event ID cannot be reserved again; an existing
+reservation returns a distinct result so a concurrent caller cannot dispatch
+the same API attempt twice. Ledger data is ignored by Git.
 
-This ledger is **not** connected to a production OpenAI API caller. Paperclip's
+The shared wrapper uses the ledger with a fake metered adapter in offline tests,
+including both subscriptions reaching a limit and a subscription reset. No
+production adapter is registered. Paperclip's
 managed agent connection is not an authenticated production Python adapter,
 and this repo has no supported cost or usage feed. Therefore subscription
 exhaustion stops the production model call. Do not route it through an extracted
@@ -72,13 +79,15 @@ adapter and real output checks are needed before changing the order.
 ## Offline checks and limitations
 
 `bash -n run_pipeline.sh`, `bash -n scripts/stages.sh`, and
-`PYTHONPATH=scripts python3 -m unittest discover -s tests -v` pass here (25
+`PYTHONPATH=scripts python3 -m unittest discover -s tests -v` pass here (33
 tests). Stage self-checks pass for idea, script, critique, upload and state.
 Fixtures exercise failure/restart, lock contention, private-only insertion,
-uncertain receipt, duplicate handling, account cutoff, unknown costs and
-concurrent reservations. They do not render or upload a real video.
+uncertain receipt, duplicate handling, account cutoff, unknown costs, stale
+snapshot replay, overrun hold and concurrent reservations. They do not render
+or upload a real video.
 
-Rollback before production: revert the OMA-12 commit on the review branch.
+Rollback before production: revert the OMA-12 commits in reverse order on the
+review branch.
 After any deployment, retain `state/model_usage.sqlite`, `state/uploads.json`,
 `state/topics_used.json` and all `jobs/` evidence; never reset an unknown or
 pending charge/upload merely to retry. No scheduler change belongs to this

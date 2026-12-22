@@ -14,8 +14,15 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
+from accounts import LEDGER, Ledger, SpendingUnavailable, cents, month_now
 from config import CLI_BACKOFF, CLI_TIMEOUT, SUBSCRIPTIONS, WORK
+
+# No production adapter is registered. Tests inject a fake metered adapter;
+# a real one requires independent authentication and actual usage verification.
+_METERED_ADAPTER = None
+_LEDGER_PATH = LEDGER
 
 
 class ModelError(RuntimeError):
@@ -83,12 +90,47 @@ def attempt(provider: str, prompt: str, research: bool, cwd: Path) -> dict:
     return payload
 
 
+def _paid_fallback(prompt: str, research: bool, record_writer: bool) -> dict:
+    adapter = _METERED_ADAPTER
+    if adapter is None or getattr(adapter, "verified", False) is not True:
+        raise ModelError("subscription_accounts_exhausted; paid_api_adapter_unverified")
+    event_id, month = uuid.uuid4().hex, month_now()
+    try:
+        with Ledger(_LEDGER_PATH) as ledger:
+            if not ledger.reserve(event_id, month, adapter.maximum_usd):
+                raise SpendingUnavailable("existing_reservation")
+            try:
+                response = adapter.invoke(prompt, research=research)
+            except Exception:
+                ledger.settle(event_id, month, "retry", None)
+                raise ModelError("paid_api_attempt_unknown_cost") from None
+            actual = response.get("actual_usd") if isinstance(response, dict) else None
+            try:
+                if actual is not None:
+                    cents(actual)
+            except ValueError:
+                actual = None
+            ledger.settle(event_id, month, "production", actual)
+    except SpendingUnavailable as exc:
+        raise ModelError(str(exc)) from None
+    if actual is None:
+        raise ModelError("paid_api_cost_unknown")
+    payload = response.get("payload")
+    if not isinstance(payload, dict):
+        raise ModelError("invalid_paid_api_payload")
+    if record_writer:
+        (WORK / "writer.txt").write_text("openai-api", encoding="utf-8")
+    return payload
+
+
 def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None, record_writer: bool = False) -> dict:
     """At most two primary attempts and one fallback. A judge may exclude the writer."""
     if not prompt.strip() or any(p not in ("claude", "codex") for p in SUBSCRIPTIONS):
         raise ModelError("invalid request or paid provider disabled")
     WORK.mkdir(exist_ok=True)
-    providers = [p for p in SUBSCRIPTIONS if p != exclude]
+    providers = [p for p in SUBSCRIPTIONS if p != exclude and
+                 not (exclude == "openai-api" and p == "codex")]
+    limited = set()
     for pos, provider in enumerate(providers):
         attempts = 1 if pos else 2
         for n in range(1, attempts + 1):
@@ -110,7 +152,11 @@ def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None,
             except OSError:
                 reason = "local_io"
             print(f"model provider={provider} attempt={n} failure={reason}", file=sys.stderr)
+            if reason == "limit":
+                limited.add(provider)
             if reason not in ("timeout", "network", "service", "invalid_json", "empty") or n == attempts:
                 break
             time.sleep(CLI_BACKOFF)
-    raise ModelError("subscription_accounts_exhausted; paid_api_adapter_unverified")
+    if len(providers) == 2 and limited == set(providers):
+        return _paid_fallback(prompt, research, record_writer)
+    raise ModelError("subscription_model_attempts_exhausted")

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import models
+from accounts import Ledger, month_now
 
 
 class Models(unittest.TestCase):
@@ -92,3 +93,95 @@ class Models(unittest.TestCase):
             self.calls.clear()
             models.ask_json("fixture prompt")
             self.assertEqual(self.calls, ["claude"])
+
+    def test_two_limits_use_fake_metered_adapter_then_reset_to_subscription(self) -> None:
+        class FakeMetered:
+            verified = True
+            maximum_usd = "1.00"
+            calls = 0
+
+            def invoke(self, prompt: str, *, research: bool) -> dict:
+                self.calls += 1
+                return {"payload": {"paid": True}, "actual_usd": "1.00"}
+
+        adapter = FakeMetered()
+        ledger_path = models.WORK / "usage.sqlite"
+        with Ledger(ledger_path) as ledger:
+            ledger.reconcile(month_now(), "149.00")
+        with (patch("models.subprocess.run", self.fake),
+              patch.object(models, "_METERED_ADAPTER", adapter),
+              patch.object(models, "_LEDGER_PATH", ledger_path)):
+            self.errors = ["429", "429"]
+            self.assertEqual(models.ask_json("fixture prompt", record_writer=True), {"paid": True})
+            self.assertEqual(adapter.calls, 1)
+            self.assertEqual((models.WORK / "writer.txt").read_text(), "openai-api")
+            self.calls.clear()
+            self.errors = ["429"]
+            with self.assertRaisesRegex(models.ModelError, "subscription_model_attempts_exhausted"):
+                models.ask_json("fixture prompt", exclude="openai-api")
+            self.assertEqual(self.calls, ["claude"])
+            self.calls.clear()
+            self.assertEqual(models.ask_json("fixture prompt"), {"ok": True})
+            self.assertEqual(self.calls, ["claude"])
+            self.errors = ["429", "429"]
+            with self.assertRaisesRegex(models.ModelError, "monthly_api_cutoff"):
+                models.ask_json("fixture prompt")
+            self.assertEqual(adapter.calls, 1)
+
+    def test_fake_metered_overrun_persists_and_unverified_adapter_never_calls(self) -> None:
+        class FakeMetered:
+            verified = True
+            maximum_usd = "0.50"
+            calls = 0
+
+            def invoke(self, prompt: str, *, research: bool) -> dict:
+                self.calls += 1
+                return {"payload": {"paid": True}, "actual_usd": "1.00"}
+
+        adapter = FakeMetered()
+        ledger_path = models.WORK / "usage.sqlite"
+        with Ledger(ledger_path) as ledger:
+            ledger.reconcile(month_now(), "10.00")
+        with (patch("models.subprocess.run", self.fake),
+              patch.object(models, "_METERED_ADAPTER", adapter),
+              patch.object(models, "_LEDGER_PATH", ledger_path)):
+            self.errors = ["429", "429"]
+            with self.assertRaisesRegex(models.ModelError, "actual_exceeded_ceiling"):
+                models.ask_json("fixture prompt")
+            self.errors = ["429", "429"]
+            with self.assertRaisesRegex(models.ModelError, "spending_hold"):
+                models.ask_json("fixture prompt")
+            self.assertEqual(adapter.calls, 1)
+            adapter.verified = False
+            self.errors = ["429", "429"]
+            with self.assertRaisesRegex(models.ModelError, "paid_api_adapter_unverified"):
+                models.ask_json("fixture prompt")
+            self.assertEqual(adapter.calls, 1)
+
+    def test_two_limits_without_registered_adapter_fail_closed(self) -> None:
+        with patch("models.subprocess.run", self.fake):
+            self.errors = ["429", "429"]
+            with self.assertRaisesRegex(models.ModelError, "paid_api_adapter_unverified"):
+                models.ask_json("fixture prompt")
+            self.assertEqual(self.calls, ["claude", "codex"])
+
+    def test_fake_metered_unpriced_response_blocks_next_attempt(self) -> None:
+        class FakeMetered:
+            verified = True
+            maximum_usd = "1.00"
+
+            def invoke(self, prompt: str, *, research: bool) -> dict:
+                return {"payload": {"paid": True}, "actual_usd": "0.001"}
+
+        ledger_path = models.WORK / "usage.sqlite"
+        with Ledger(ledger_path) as ledger:
+            ledger.reconcile(month_now(), "10.00")
+        with (patch("models.subprocess.run", self.fake),
+              patch.object(models, "_METERED_ADAPTER", FakeMetered()),
+              patch.object(models, "_LEDGER_PATH", ledger_path)):
+            self.errors = ["429", "429"]
+            with self.assertRaisesRegex(models.ModelError, "paid_api_cost_unknown"):
+                models.ask_json("fixture prompt")
+            self.errors = ["429", "429"]
+            with self.assertRaisesRegex(models.ModelError, "unknown_cost"):
+                models.ask_json("fixture prompt")

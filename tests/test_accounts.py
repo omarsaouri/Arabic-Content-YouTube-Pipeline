@@ -1,6 +1,7 @@
 """Offline account accounting tests. No provider or network calls."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
@@ -18,10 +19,12 @@ class AccountLedgerTests(unittest.TestCase):
         with Ledger(self.path) as ledger:
             ledger.record_charge("setup-1", self.month, "setup", "1.00")
             ledger.record_charge("setup-1", self.month, "setup", "1.00")
-            ledger.reconcile(self.month, "149.00")
-            ledger.reserve("production-1", self.month, "0.50")
-            ledger.reserve("production-1", self.month, "0.50")
+            ledger.reconcile(self.month, "149.00", ("setup-1",))
+            self.assertTrue(ledger.reserve("production-1", self.month, "0.50"))
+            self.assertFalse(ledger.reserve("production-1", self.month, "0.50"))
             ledger.settle("production-1", self.month, "production", "0.40")
+            with self.assertRaisesRegex(SpendingUnavailable, "already_settled"):
+                ledger.reserve("production-1", self.month, "0.50")
             ledger.reserve("retry-1", self.month, "0.50")
             ledger.settle("retry-1", self.month, "retry", "0.40")
             with self.assertRaisesRegex(SpendingUnavailable, "monthly_api_cutoff"):
@@ -70,5 +73,61 @@ class AccountLedgerTests(unittest.TestCase):
             ledger.reserve("call", self.month, "0.50")
             with self.assertRaisesRegex(SpendingUnavailable, "actual_exceeded_ceiling"):
                 ledger.settle("call", self.month, "production", "1.10")
-            with self.assertRaisesRegex(SpendingUnavailable, "monthly_api_cutoff"):
+            with self.assertRaisesRegex(SpendingUnavailable, "spending_hold"):
                 ledger.reserve("next", self.month, "0.01")
+
+    def test_stale_snapshot_replay_does_not_cover_retry(self) -> None:
+        with Ledger(self.path) as ledger:
+            ledger.reconcile(self.month, "149.00")
+            ledger.record_charge("retry", self.month, "retry", "1.00")
+            ledger.reconcile(self.month, "149.00")
+            with self.assertRaisesRegex(SpendingUnavailable, "monthly_api_cutoff"):
+                ledger.reserve("new", self.month, "1.00")
+            with self.assertRaisesRegex(ValueError, "Unchanged snapshot"):
+                ledger.reconcile(self.month, "149.00", ("retry",))
+            ledger.reconcile(self.month, "150.00", ("retry",))
+            with self.assertRaisesRegex(SpendingUnavailable, "monthly_api_cutoff"):
+                ledger.reserve("new", self.month, "0.01")
+
+    def test_overrun_hold_persists_until_proven_reconciliation(self) -> None:
+        with Ledger(self.path) as ledger:
+            ledger.reconcile(self.month, "10.00")
+            ledger.reserve("over", self.month, "0.50")
+            with self.assertRaisesRegex(SpendingUnavailable, "actual_exceeded_ceiling"):
+                ledger.settle("over", self.month, "production", "1.00")
+        with Ledger(self.path) as ledger:
+            ledger.reconcile(self.month, "10.00")
+            with self.assertRaisesRegex(SpendingUnavailable, "spending_hold"):
+                ledger.reserve("new", self.month, "1.00")
+            with self.assertRaisesRegex(ValueError, "does not cover"):
+                ledger.reconcile(self.month, "10.01", ("over",))
+            with self.assertRaisesRegex(SpendingUnavailable, "spending_hold"):
+                ledger.reserve("new", self.month, "1.00")
+            ledger.reconcile(self.month, "11.00", ("over",))
+            self.assertTrue(ledger.reserve("new", self.month, "1.00"))
+
+    def test_concurrent_same_id_has_one_new_authorization(self) -> None:
+        with Ledger(self.path) as ledger:
+            ledger.reconcile(self.month, "1.00")
+
+        def reserve(_: int) -> bool:
+            with Ledger(self.path) as ledger:
+                return ledger.reserve("same-event", self.month, "1.00")
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            self.assertEqual(list(pool.map(reserve, range(8))).count(True), 1)
+        with Ledger(self.path) as ledger:
+            ledger.settle("same-event", self.month, "production", "0.75")
+            with self.assertRaisesRegex(SpendingUnavailable, "already_settled"):
+                ledger.reserve("same-event", self.month, "1.00")
+
+    def test_old_ledger_migrates_without_losing_uncovered_charge(self) -> None:
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE charges (id TEXT PRIMARY KEY, month TEXT, category TEXT, "
+                       "amount_cents INTEGER, recorded_at TEXT)")
+            db.execute("INSERT INTO charges VALUES (?, ?, ?, ?, ?)",
+                       ("late-retry", self.month, "retry", 100, "2026-12-22T01:00:00+00:00"))
+        with Ledger(self.path) as ledger:
+            ledger.reconcile(self.month, "149.00")
+            with self.assertRaisesRegex(SpendingUnavailable, "monthly_api_cutoff"):
+                ledger.reserve("next", self.month, "1.00")
