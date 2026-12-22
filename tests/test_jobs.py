@@ -205,6 +205,36 @@ if Path(__file__).stem == os.getenv('PAUSE'):
         self.assertNotIn("render_final", (job / "steps").read_text())
         self.assertFalse((job / "studio").exists())
 
+    def test_fifo_handoff_rejects_promptly_and_releases_lock(self) -> None:
+        for target in ("prepared_inputs.json", "idea.json"):
+            with self.launch("--prepare-only", SKIP_UPLOAD="1") as p:
+                output, err = p.communicate(timeout=10)
+                self.assertEqual(p.returncode, 0, err)
+                self.assertIn(b"AWAITING VISUALS", output)
+            job = max((self.root / "jobs").iterdir(), key=lambda path: path.stat().st_mtime_ns)
+            before = (job / "steps").read_text()
+            (job / target).unlink()
+            os.mkfifo(job / target)
+            p = self.launch("--continue-visual", job.name, SKIP_UPLOAD="1")
+            try:
+                try:
+                    _, err = p.communicate(timeout=3)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.communicate(timeout=3)
+                    self.fail(f"FIFO {target} blocked continuation")
+                self.assertNotEqual(p.returncode, 0, err)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.communicate(timeout=3)
+            self.assertEqual((job / "steps").read_text(), before)
+            self.assertFalse((job / "studio").exists())
+            self.assertFalse((job / "upload_result.json").exists())
+            with self.launch("--prepare-only", SKIP_UPLOAD="1") as next_job:
+                _, err = next_job.communicate(timeout=10)
+                self.assertEqual(next_job.returncode, 0, err)
+
     def test_launcher_strips_keys_before_first_child_and_after_env(self) -> None:
         shutil.copy("run_pipeline.sh", self.root / "run_pipeline.sh")
         (self.root / ".env").write_text(

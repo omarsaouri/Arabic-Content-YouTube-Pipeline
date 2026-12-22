@@ -13,7 +13,9 @@ RECORD = "prepared_inputs.json"
 
 
 def _read_regular(path: Path) -> bytes:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    # A FIFO open blocks before fstat unless O_NONBLOCK is set. Regular files
+    # are then checked through the descriptor before any content is read.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size == 0:

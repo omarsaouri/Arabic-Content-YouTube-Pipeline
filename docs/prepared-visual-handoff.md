@@ -18,7 +18,8 @@ Supply the reviewed package or explicit licensed visual plan as described in
 `docs/visual-plan.md`, using the exact script from this job. Then run
 `SKIP_UPLOAD=1 ./run_pipeline.sh --continue-visual <id>`. The locked continuation
 checks the record before building visuals and again immediately before final
-render. A changed, missing, symlinked, empty, or cross-job recorded input stops
+render. A changed, missing, symlinked, non-regular (including a named pipe),
+empty, or cross-job recorded input stops
 the run. An exported job cannot use this path. Once a Studio export exists,
 independent review and any authorized private insert use `--resume <id>` under
 `docs/pre-upload-review.md`; that path does not regenerate media.
