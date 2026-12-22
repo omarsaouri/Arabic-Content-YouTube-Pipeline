@@ -57,6 +57,13 @@ adapter and real output checks are needed before changing the order.
 
 ## Private-run gates and recovery
 
+**OMA-13 update:** Every new private insert now requires the independent,
+signed, manifest-bound review described in [pre-upload-review.md](pre-upload-review.md).
+This includes resumed exports. No trusted reviewer key, production review, or
+ten-distinct-moments visual output exists yet, so the upload gate remains closed.
+Confirmed private receipt recovery still avoids a second insert. Routine direct
+push notifications from the stage shell were removed; Chief handles owner contact.
+
 * Runtime needs Python 3.11+ with pinned `requirements.txt` packages and
   accessible `ffmpeg` and `ffprobe`. This runner exposes only Python 3.9.6,
   denies the project `.venv` interpreter, and has no media binaries or

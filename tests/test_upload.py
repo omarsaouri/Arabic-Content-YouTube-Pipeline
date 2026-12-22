@@ -1,14 +1,51 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 import studio
+import review_gate
+import export_checks
 import topics
 import update_state
 import upload_youtube as yt
+
+
+def make_test_key(root: Path) -> tuple[Path, Path]:
+    """Disposable offline fixture key, never a production reviewer identity."""
+    private, public = root / "fixture-private.pem", root / "fixture-public.pem"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
+                    "rsa_keygen_bits:2048", "-out", str(private)],
+                   capture_output=True, check=True)
+    subprocess.run(["openssl", "pkey", "-in", str(private), "-pubout", "-out", str(public)],
+                   capture_output=True, check=True)
+    return private, public
+
+
+def sign_fixture(job: Path, private: Path, moment_count: int = 10) -> None:
+    review = job / "review"
+    review.mkdir(exist_ok=True)
+    manifest = studio.digest(job / "studio/manifest.json")
+    checks = {}
+    for name in review_gate.CHECKS:
+        report = review / (name + ".json")
+        data = dict(check=name, status="pass", observations="offline fixture only",
+                    manifest_sha256=manifest)
+        if name == "visual_moments":
+            data["segments"] = {f"sub{i}": [f"fixture-{i}-{j}" for j in range(moment_count)]
+                                for i in range(8)}
+        report.write_text(json.dumps(data))
+        checks[name] = dict(status="pass", method="offline fixture",
+                            sha256=studio.digest(report))
+    payload = dict(schema=1, reviewer=review_gate.REVIEWER, job=job.name,
+                   manifest_sha256=manifest, checks=checks)
+    (review / "evidence.json").write_text(json.dumps(payload))
+    subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(private),
+                    "-out", str(review / "signature.bin")],
+                   input=review_gate.canonical(payload), capture_output=True, check=True)
 
 
 class Upload(unittest.TestCase):
@@ -19,6 +56,7 @@ class Upload(unittest.TestCase):
         self.history = root / "topics_used.json"
         self.history.write_text('{"topics":["Petra"], "version":1}')
         self.ledger = root / "uploads.json"
+        self.private_key, public_key = make_test_key(root)
         self.youtube = Mock()
         self.request = self.youtube.videos.return_value.insert.return_value
         self.request.next_chunk.return_value = None, dict(id="fixture1234", status=dict(privacyStatus="private"))
@@ -28,6 +66,13 @@ class Upload(unittest.TestCase):
                   patch.object(yt, "connect", return_value=(self.youtube, Mock()))):
             p.start()
             self.addCleanup(p.stop)
+        key_patch = patch.object(review_gate, "TRUSTED_KEY", public_key)
+        key_patch.start()
+        self.addCleanup(key_patch.stop)
+        # Byte fixtures are not decodable media; the real checker is covered below.
+        media_patch = patch.object(review_gate, "check_export", return_value=None)
+        media_patch.start()
+        self.addCleanup(media_patch.stop)
         self.job = root / "first"
         self.fixture(self.job)
 
@@ -69,6 +114,7 @@ class Upload(unittest.TestCase):
 
     def test_unconfirmed(self) -> None:
         studio.export(self.job)
+        sign_fixture(self.job, self.private_key)
         self.request.next_chunk.side_effect = TimeoutError
         with self.assertRaises(TimeoutError):
             yt.upload(self.job)
@@ -87,6 +133,7 @@ class Upload(unittest.TestCase):
 
     def test_wrong_privacy_response(self) -> None:
         studio.export(self.job)
+        sign_fixture(self.job, self.private_key)
         self.request.next_chunk.return_value = None, dict(id="fixture1234", status=dict(privacyStatus="public"))
         with self.assertRaises(RuntimeError):
             yt.upload(self.job)
@@ -95,6 +142,7 @@ class Upload(unittest.TestCase):
 
     def test_restart(self) -> None:
         studio.export(self.job)
+        sign_fixture(self.job, self.private_key)
         yt.upload(self.job)
         status = self.youtube.videos.return_value.insert.call_args.kwargs["body"]["status"]
         self.assertEqual(status["privacyStatus"], "private")
@@ -137,3 +185,126 @@ class Upload(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.export(self.job)
         self.assertFalse((self.job / "studio").exists())
+
+    def test_review_absent_failed_stale_and_tampered(self) -> None:
+        studio.export(self.job)
+        with self.assertRaises(RuntimeError):
+            yt.upload(self.job)
+        self.assertFalse(self.ledger.exists())
+        sign_fixture(self.job, self.private_key)
+        review = self.job / "review"
+        evidence = review / "evidence.json"
+        original = evidence.read_text()
+        failed = json.loads(original)
+        failed["checks"]["visual_moments"]["status"] = "fail"
+        evidence.write_text(json.dumps(failed))
+        with self.assertRaises(ValueError):
+            yt.upload(self.job)
+        evidence.write_text(original)
+        report = review / "arabic.json"
+        report.write_text('{"changed":true}')
+        with self.assertRaises(ValueError):
+            yt.upload(self.job)
+        sign_fixture(self.job, self.private_key)
+        changed = json.loads(original)
+        changed["manifest_sha256"] = "0" * 64
+        evidence.write_text(json.dumps(changed))
+        with self.assertRaises(ValueError):
+            yt.upload(self.job)
+        evidence.write_text(original)
+        signature = review / "signature.bin"
+        valid_signature = signature.read_bytes()
+        signature.write_bytes(b"tampered" + valid_signature)
+        with self.assertRaises(ValueError):
+            yt.upload(self.job)
+        signature.write_bytes(valid_signature)
+        signed_change = json.loads(original)
+        signed_change["reviewer"] = "producer"
+        evidence.write_text(json.dumps(signed_change))
+        with self.assertRaises(ValueError):
+            yt.upload(self.job)
+        self.assertFalse(self.ledger.exists())
+        yt.connect.assert_not_called()
+
+    def test_review_success_and_confirmed_recovery_without_review_file(self) -> None:
+        studio.export(self.job)
+        sign_fixture(self.job, self.private_key)
+        yt.upload(self.job)
+        for p in (self.job / "review").iterdir():
+            p.unlink()
+        (self.job / "upload_result.json").unlink()
+        yt.upload(self.job)
+        self.assertTrue((self.job / "upload_result.json").exists())
+        self.request.next_chunk.assert_called_once_with(num_retries=0)
+
+    def test_signed_but_insufficient_moments_still_holds(self) -> None:
+        studio.export(self.job)
+        sign_fixture(self.job, self.private_key, moment_count=9)
+        with self.assertRaises(ValueError):
+            yt.upload(self.job)
+        self.assertFalse(self.ledger.exists())
+        yt.connect.assert_not_called()
+
+
+class DeterministicChecks(unittest.TestCase):
+    def test_full_media_check_requires_measured_output(self) -> None:
+        with tempfile.TemporaryDirectory(dir=".") as folder:
+            job = Path(folder)
+            bundle = job / "studio"
+            bundle.mkdir()
+            (bundle / "video.mp4").write_bytes(b"fixture")
+            (bundle / "title.txt").write_text("عنوان عربي")
+            (bundle / "description.txt").write_text("وصف عربي")
+            timeline = []
+            cursor = 0
+            for key, duration in [("intro", 20)] + [(f"sub{i}", 55) for i in range(8)] + [("outro", 20)]:
+                timeline.append(dict(key=key, start=cursor, duration=duration,
+                                     end=cursor + duration, words=[] if key == "intro" else
+                                     [dict(start=cursor + 1)]))
+                cursor += duration
+            (job / "timeline.json").write_text(json.dumps(timeline))
+            def fmt(t: float) -> str:
+                m, sec = divmod(t, 60)
+                return f"0:{int(m):02d}:{sec:05.2f}"
+            (job / "captions.ass").write_text("".join(
+                f"Dialogue: 1,{fmt(e['start'] + 1)},{fmt(e['start'] + 2)},Highlight,,0,0,0,,x\n"
+                for e in timeline if e["key"] != "intro"))
+            probe = dict(streams=[dict(codec_type="video", width=1920, height=1080,
+                                       nb_read_frames="14400", avg_frame_rate="30/1"),
+                                  dict(codec_type="audio")], format=dict(duration="480"))
+            raw = b"".join(bytes([n * 10]) * export_checks.FRAME_SIZE for n in range(10))
+            def fake(args: list[str]) -> Mock:
+                if args[0] == "ffprobe":
+                    return Mock(stdout=json.dumps(probe).encode())
+                if "volumedetect" in args:
+                    return Mock(stderr=b"mean_volume: -20.0 dB\nmax_volume: -2.0 dB")
+                if "rawvideo" in args:
+                    return Mock(stdout=raw)
+                return Mock()
+            with patch.object(export_checks, "command", side_effect=fake) as commands:
+                export_checks.check_export(job, dict(video_title="عنوان عربي"))
+                self.assertEqual(commands.call_count, 11)
+            probe["streams"][0]["nb_read_frames"] = "100"
+            with patch.object(export_checks, "command", side_effect=fake):
+                with self.assertRaises(ValueError):
+                    export_checks.check_export(job, dict(video_title="عنوان عربي"))
+
+    def test_frames_reject_still_and_near_duplicate(self) -> None:
+        size = export_checks.FRAME_SIZE
+        with self.assertRaises(ValueError):
+            export_checks.distinct_frames(bytes(size * 10))
+        with self.assertRaises(ValueError):
+            export_checks.distinct_frames(b"".join(bytes([n]) * size for n in range(10)))
+        export_checks.distinct_frames(b"".join(bytes([n * 10]) * size for n in range(10)))
+
+    def test_caption_word_timing(self) -> None:
+        with tempfile.TemporaryDirectory(dir=".") as folder:
+            job = Path(folder)
+            (job / "captions.ass").write_text(
+                "Dialogue: 1,0:00:01.20,0:00:02.00,Highlight,,0,0,0,,x\n")
+            timeline = [dict(key="intro", words=[]),
+                        dict(key="sub0", words=[dict(start=1.2)])]
+            export_checks.captions_match(job, timeline)
+            timeline[1]["words"][0]["start"] = 1.5
+            with self.assertRaises(ValueError):
+                export_checks.captions_match(job, timeline)

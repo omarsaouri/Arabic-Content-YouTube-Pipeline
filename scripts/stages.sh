@@ -8,11 +8,6 @@ if command -v caffeinate >/dev/null 2>&1; then
     caffeinate -i -d -m -s -w $$ &
 fi
 
-notify() {   # best-effort push; never let a notification failure mask the real status
-    [ -n "${NTFY_WEBHOOK_URL:-}" ] || return 0
-    curl -fsS --max-time 10 -X POST "$NTFY_WEBHOOK_URL" -d "$1" >/dev/null 2>&1 || true
-}
-
 # `set -e` aborts before any trailing `if [ $? -ne 0 ]` could run, so failure
 # reporting has to hang off a trap instead.
 CURRENT_STEP="startup"
@@ -20,7 +15,6 @@ CURRENT_STEP="startup"
 on_failure() {
     local code=$?
     echo "=== FAILURE in ${CURRENT_STEP} (exit ${code}): $(date) ===" >> "$LOG"
-    notify "Content pipeline FAILED at ${CURRENT_STEP} on local host — see $LOG"
     exit "$code"
 }
 trap on_failure ERR
@@ -52,7 +46,6 @@ run_step_optional() {
         echo "--- $(date '+%T') DONE: $1 ---" >> "$LOG"
     else
         echo "--- $(date '+%T') WARN: optional step $1 failed (exit $?), continuing ---" >> "$LOG"
-        notify "Content pipeline: optional step $1 failed but run continues"
     fi
 }
 
@@ -93,11 +86,9 @@ run_step studio.py
 if [ "${SKIP_UPLOAD:-0}" = "1" ]; then
     # Explicit opt-out for test runs, loudly logged — not a silent fallback.
     echo "=== SKIP_UPLOAD=1: not uploading, not recording the topic as used ===" >> "$LOG"
-    notify "Content pipeline rendered $WORK/final_video.mp4 (upload skipped)"
 else
     run_step upload_youtube.py
     run_step update_state.py           # only after a successful publish
-    notify "Private upload recorded for $PIPELINE_JOB"
 fi
 
 echo "=== SUCCESS: $(date) ===" >> "$LOG"

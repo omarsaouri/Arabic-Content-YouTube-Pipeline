@@ -19,7 +19,7 @@ class Jobs(unittest.TestCase):
             (self.root / d).mkdir()
         for f in ("jobs.py", "config.py", "stages.sh"):
             shutil.copy(Path("scripts") / f, self.root / "scripts")
-        for f in ("date", "seq"):
+        for f in ("date", "seq", "openssl"):
             (self.root / "bin" / f).symlink_to(shutil.which(f))
         for f in ("curl", "ffmpeg", "caffeinate"):
             binary = self.root / "bin" / f
@@ -145,10 +145,14 @@ if Path(__file__).stem == os.getenv('PAUSE'):
 
     def test_composed_resume(self) -> None:
         import json
-        from test_upload import Upload
+        from tests.test_upload import Upload, make_test_key, sign_fixture
         for name in ("studio", "topics", "generate_script", "generate_idea", "critique_script",
-                     "upload_youtube", "update_state"):
+                     "upload_youtube", "update_state", "review_gate", "export_checks"):
             shutil.copy(Path("scripts") / (name + ".py"), self.root / "scripts")
+        # Composed fixture media is placeholder bytes. Keep the review control
+        # real while substituting only its separate media measurement helper.
+        with (self.root / "scripts/review_gate.py").open("a") as out:
+            out.write("\ncheck_export = lambda job, info: None  # fixture media only\n")
         # Substitute only the external adapter in the private fixture copy.
         adapter = self.root / "scripts/upload_youtube.py"
         code = adapter.read_text()
@@ -196,6 +200,15 @@ for f in ("grid.png", "final_video.mp4"):
             self.assertEqual(p.returncode, 0, err or next(self.root.glob("logs/*")).read_text())
         self.assertFalse((self.root / "inserts").exists())
         job, = (self.root / "jobs").iterdir()
+        with self.launch("--resume", job.name) as p:
+            _, err = p.communicate(timeout=10)
+            self.assertNotEqual(p.returncode, 0, err)
+        self.assertFalse((self.root / "inserts").exists())
+        private, public = make_test_key(self.root)
+        reviewer_dir = self.root / "reviewers"
+        reviewer_dir.mkdir()
+        shutil.copy(public, reviewer_dir / "quality_reviewer.pub.pem")
+        sign_fixture(job, private)
         for _ in range(2):
             with self.launch("--resume", job.name) as p:
                 _, err = p.communicate(timeout=10)
