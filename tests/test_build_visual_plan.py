@@ -63,7 +63,12 @@ class ReviewedPackage(unittest.TestCase):
         self.assertEqual((self.job / "visual_plan.json").read_bytes(), before)
         self.package["segments"]["sub0"][1]["text"] = "تغيير لاحق"
         self.save()
+        with self.assertRaisesRegex(ValueError, "package changed"):
+            build_visual_plan.build(self.job, self.packages)
         self.assertEqual((self.job / "visual_plan.json").read_bytes(), before)
+        self.package["segments"]["sub0"][1]["text"] = "حكاية مختلفة 0 1"
+        self.save()
+        self.assertEqual(build_visual_plan.build(self.job, self.packages)["plan_sha256"], result["plan_sha256"])
 
     def test_mismatch_missing_and_review_hold(self) -> None:
         cases = [lambda: self.package.update(script_sha256="0" * 64),
@@ -110,6 +115,22 @@ class ReviewedPackage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory"):
             build_visual_plan.build(self.job, self.packages)
         self.assertFalse((self.job / "visual_plan.json").exists())
+
+    def test_generated_plan_binds_script_and_manual_plan_remains_authoritative(self) -> None:
+        build_visual_plan.build(self.job, self.packages)
+        script = self.job / "script.json"
+        script.write_text('{"intro":"changed","subtopics":[]}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Script changed"):
+            build_visual_plan.build(self.job, self.packages)
+        plan_path = self.job / "visual_plan.json"
+        manual = json.loads(plan_path.read_text())
+        del manual["package_sha256"]
+        del manual["script_sha256"]
+        del manual["review"]
+        plan_path.write_text(json.dumps(manual, ensure_ascii=False))
+        before = plan_path.read_bytes()
+        self.assertEqual(len(build_visual_plan.build(self.job, self.job / "absent")["shots"]), 80)
+        self.assertEqual(plan_path.read_bytes(), before)
 
 
 if __name__ == "__main__":

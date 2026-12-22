@@ -117,6 +117,10 @@ values, the exact script and package hashes, and review metadata to the plan.
 The existing plan validator then checks all 80 shots, source fields, licenses,
 asset hashes, image dimensions, crops and timing before rendering. The plan
 is installed atomically; an existing plan is validated and never overwritten.
+Generated plans retain the script and package hashes: a changed script or a
+changed package still present on retry holds the run. A complete locked plan
+can continue if the source package is later moved, since its reviewed assets
+and attribution were copied and are revalidated inside the job.
 An interrupted install may leave the copied `visual_assets` directory; retry
 only succeeds if it matches the same reviewed package byte for byte.
 

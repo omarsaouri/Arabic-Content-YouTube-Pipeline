@@ -44,11 +44,26 @@ def _anchor_index(anchor: str, words: list[dict], previous: int,
 
 def build(job: Path, package_root: Path = PACKAGES) -> dict:
     script_path = job / "script.json"
-    timeline = json.loads((job / "timeline.json").read_text(encoding="utf-8"))
+    timeline_path = job / "timeline.json"
+    if script_path.is_symlink() or timeline_path.is_symlink():
+        raise ValueError("Script and timeline must be regular job files")
+    timeline = json.loads(timeline_path.read_text(encoding="utf-8"))
     plan_path = job / "visual_plan.json"
     if plan_path.exists() or plan_path.is_symlink():
         # An explicit plan is authoritative, including an invalid one: never replace it.
-        return visual_plan.validate(job, timeline)
+        result = visual_plan.validate(job, timeline)
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        if "package_sha256" in plan:
+            script_hash = visual_plan.digest(script_path)
+            if plan.get("script_sha256") != script_hash:
+                raise ValueError("Script changed after reviewed plan creation")
+            package_file = package_root / script_hash / "package.json"
+            if (package_root.is_symlink() or package_file.parent.is_symlink()
+                    or package_file.is_symlink()):
+                raise ValueError("Reviewed package path is unsafe")
+            if package_file.exists() and visual_plan.digest(package_file) != plan["package_sha256"]:
+                raise ValueError("Reviewed package changed after plan creation")
+        return result
     script_hash = visual_plan.digest(script_path)
     package_dir = package_root / script_hash
     if package_root.is_symlink() or package_dir.is_symlink() or not package_dir.is_dir():
