@@ -46,7 +46,8 @@ class Ledger:
             CREATE TABLE IF NOT EXISTS charges (
                 id TEXT PRIMARY KEY, month TEXT NOT NULL, category TEXT NOT NULL,
                 amount_cents INTEGER, recorded_at TEXT NOT NULL,
-                covered INTEGER NOT NULL DEFAULT 0
+                covered INTEGER NOT NULL DEFAULT 0,
+                ceiling_cents INTEGER
             );
             CREATE TABLE IF NOT EXISTS snapshots (
                 month TEXT PRIMARY KEY, external_cents INTEGER NOT NULL,
@@ -66,6 +67,8 @@ class Ledger:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(charges)")}
         if "covered" not in columns:
             self.db.execute("ALTER TABLE charges ADD COLUMN covered INTEGER NOT NULL DEFAULT 0")
+        if "ceiling_cents" not in columns:
+            self.db.execute("ALTER TABLE charges ADD COLUMN ceiling_cents INTEGER")
 
     def close(self) -> None:
         self.db.close()
@@ -84,9 +87,12 @@ class Ledger:
         amount = None if amount_usd is None else cents(amount_usd)
         self.db.execute("BEGIN IMMEDIATE")
         try:
-            row = self.db.execute("SELECT month, category, amount_cents FROM charges WHERE id=?",
+            row = self.db.execute("SELECT month, category, amount_cents, ceiling_cents "
+                                  "FROM charges WHERE id=?",
                                   (event_id,)).fetchone()
             if row is None:
+                if self.db.execute("SELECT 1 FROM reservations WHERE id=?", (event_id,)).fetchone():
+                    raise ValueError("Cannot import a pending reservation as a separate charge")
                 self.db.execute("INSERT INTO charges (id, month, category, amount_cents, recorded_at) "
                                 "VALUES (?, ?, ?, ?, ?)",
                                 (event_id, month, category, amount, now_iso()))
@@ -95,6 +101,12 @@ class Ledger:
             elif row[2] is None and amount is not None:
                 self.db.execute("UPDATE charges SET amount_cents=?, recorded_at=? WHERE id=?",
                                 (amount, now_iso(), event_id))
+                if row[3] is None and category in ("production", "retry"):
+                    self.db.execute("INSERT OR IGNORE INTO spending_holds (event_id, month, reason) "
+                                    "VALUES (?, ?, 'ceiling_unverified')", (event_id, month))
+                elif row[3] is not None and amount > row[3]:
+                    self.db.execute("INSERT OR IGNORE INTO spending_holds (event_id, month, reason) "
+                                    "VALUES (?, ?, 'actual_exceeded_ceiling')", (event_id, month))
             self.db.execute("COMMIT")
         except BaseException:
             self.db.execute("ROLLBACK")
@@ -204,9 +216,10 @@ class Ledger:
                                   (event_id,)).fetchone()
             if row is None or row[0] != month:
                 raise SpendingUnavailable("missing_reservation")
-            self.db.execute("INSERT INTO charges (id, month, category, amount_cents, recorded_at) "
-                            "VALUES (?, ?, ?, ?, ?)",
-                            (event_id, month, category, amount, now_iso()))
+            self.db.execute("INSERT INTO charges "
+                            "(id, month, category, amount_cents, recorded_at, ceiling_cents) "
+                            "VALUES (?, ?, ?, ?, ?, ?)",
+                            (event_id, month, category, amount, now_iso(), row[1]))
             if amount is not None and amount > row[1]:
                 self.db.execute("INSERT INTO spending_holds (event_id, month, reason) "
                                 "VALUES (?, ?, 'actual_exceeded_ceiling')", (event_id, month))

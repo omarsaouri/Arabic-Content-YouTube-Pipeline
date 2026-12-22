@@ -130,7 +130,7 @@ def validate_verdict(verdict: object) -> dict:
 
 def judge(prompt: str) -> dict:
     writer = (WORK / "writer.txt").read_text(encoding="utf-8")
-    if writer not in ("claude", "codex"):
+    if writer not in ("claude", "codex", "openai-api"):
         raise ValueError("Unknown writer")
     return ask_json(prompt, exclude=writer)
 

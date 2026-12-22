@@ -27,10 +27,14 @@ unverified totals block further API spending. A charge above its reservation is
 recorded and puts a durable spending hold in place until a newer account total
 explicitly covers it. A settled event ID cannot be reserved again; an existing
 reservation returns a distinct result so a concurrent caller cannot dispatch
-the same API attempt twice. Ledger data is ignored by Git.
+the same API attempt twice. Unknown settlements retain their reserved ceiling,
+so delayed pricing above it creates the same hold atomically. Ledger data is
+ignored by Git.
 
 The shared wrapper uses the ledger with a fake metered adapter in offline tests,
-including both subscriptions reaching a limit and a subscription reset. No
+including both subscriptions reaching a limit and a subscription reset. The
+actual script judge accepts an API writer and routes its verdict to Claude only;
+it stops safely if Claude is unavailable. No
 production adapter is registered. Paperclip's
 managed agent connection is not an authenticated production Python adapter,
 and this repo has no supported cost or usage feed. Therefore subscription
@@ -79,7 +83,7 @@ adapter and real output checks are needed before changing the order.
 ## Offline checks and limitations
 
 `bash -n run_pipeline.sh`, `bash -n scripts/stages.sh`, and
-`PYTHONPATH=scripts python3 -m unittest discover -s tests -v` pass here (33
+`PYTHONPATH=scripts python3 -m unittest discover -s tests -v` pass here (36
 tests). Stage self-checks pass for idea, script, critique, upload and state.
 Fixtures exercise failure/restart, lock contention, private-only insertion,
 uncertain receipt, duplicate handling, account cutoff, unknown costs, stale

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import models
+import critique_script
 from accounts import Ledger, month_now
 
 
@@ -185,3 +186,29 @@ class Models(unittest.TestCase):
             self.errors = ["429", "429"]
             with self.assertRaisesRegex(models.ModelError, "unknown_cost"):
                 models.ask_json("fixture prompt")
+
+    def test_actual_judge_entry_after_fake_api_writer(self) -> None:
+        class FakeMetered:
+            verified = True
+            maximum_usd = "1.00"
+
+            def invoke(self, prompt: str, *, research: bool) -> dict:
+                return {"payload": {"script": True}, "actual_usd": "0.50"}
+
+        ledger_path = models.WORK / "usage.sqlite"
+        with Ledger(ledger_path) as ledger:
+            ledger.reconcile(month_now(), "10.00")
+        with (patch("models.subprocess.run", self.fake),
+              patch.object(models, "_METERED_ADAPTER", FakeMetered()),
+              patch.object(models, "_LEDGER_PATH", ledger_path),
+              patch.object(critique_script, "WORK", models.WORK)):
+            self.errors = ["429", "429"]
+            self.assertEqual(models.ask_json("fixture prompt", record_writer=True), {"script": True})
+            self.calls.clear()
+            self.assertEqual(critique_script.judge("fixture prompt"), {"ok": True})
+            self.assertEqual(self.calls, ["claude"])
+            self.calls.clear()
+            self.errors = ["429"]
+            with self.assertRaisesRegex(models.ModelError, "subscription_model_attempts_exhausted"):
+                critique_script.judge("fixture prompt")
+            self.assertEqual(self.calls, ["claude"])

@@ -131,3 +131,31 @@ class AccountLedgerTests(unittest.TestCase):
             ledger.reconcile(self.month, "149.00")
             with self.assertRaisesRegex(SpendingUnavailable, "monthly_api_cutoff"):
                 ledger.reserve("next", self.month, "1.00")
+
+    def test_delayed_overrun_hold_survives_reopen_and_replay(self) -> None:
+        with Ledger(self.path) as ledger:
+            ledger.reconcile(self.month, "10.00")
+            ledger.reserve("delayed", self.month, "0.50")
+            ledger.settle("delayed", self.month, "retry", None)
+            ledger.record_charge("delayed", self.month, "retry", "1.00")
+        with Ledger(self.path) as ledger:
+            ledger.record_charge("delayed", self.month, "retry", "1.00")
+            with self.assertRaisesRegex(SpendingUnavailable, "spending_hold"):
+                ledger.reserve("next", self.month, "0.10")
+            ledger.reconcile(self.month, "10.00")
+            with self.assertRaisesRegex(SpendingUnavailable, "spending_hold"):
+                ledger.reserve("next", self.month, "0.10")
+            ledger.reconcile(self.month, "11.00", ("delayed",))
+            self.assertTrue(ledger.reserve("next", self.month, "0.10"))
+
+    def test_old_unknown_settlement_without_ceiling_stays_on_hold(self) -> None:
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE charges (id TEXT PRIMARY KEY, month TEXT, category TEXT, "
+                       "amount_cents INTEGER, recorded_at TEXT)")
+            db.execute("INSERT INTO charges VALUES (?, ?, ?, ?, ?)",
+                       ("old-unknown", self.month, "retry", None, "2026-12-22T01:00:00+00:00"))
+        with Ledger(self.path) as ledger:
+            ledger.reconcile(self.month, "10.00")
+            ledger.record_charge("old-unknown", self.month, "retry", "1.00")
+            with self.assertRaisesRegex(SpendingUnavailable, "spending_hold"):
+                ledger.reserve("new", self.month, "0.10")
