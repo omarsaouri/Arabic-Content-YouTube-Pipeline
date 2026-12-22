@@ -1,5 +1,27 @@
 # CLAUDE.md — Arabic Content Pipeline
 
+## Current mission policy (22 December 2026)
+
+The OMA-2 revision 2 mission and its nightly rules supersede older account,
+budget, work-hour, model and reporting language in this file and `Plan.md`.
+Agent work runs in Africa/Casablanca 19:00–00:00 and 00:01–05:00, with saved
+handover at 23:45 and 04:45. Nightly video is first in Session 2. Only Chief
+of Staff contacts the owner. Chief, Engineer, CTO and leads use the managed
+OpenAI API for agent work; other agents use verified Claude/ChatGPT subscriptions.
+At $150 actual OpenAI API usage per calendar month across all channel work,
+leadership moves to subscriptions and API spending stops until reset. Include
+setup, production and retry costs once; unknown cost blocks further API spend
+until reconciled. Respect platform controls. Do not create accounts or services.
+For production text, use verified subscriptions, move to the other at a limit,
+then the API only through a supported authenticated, metered route while budget
+remains. Return to subscriptions as soon as one resets. Image and voice should
+try Antigravity/Gemini subscription only after its media operations are verified;
+otherwise use the existing tested Wikimedia/Pollinations and edge-tts paths.
+No public upload before the owner's exact “approved for launch”; do not change
+historical uploads. A full private run and actual-result review must pass before
+the 02:00 job is restored. Only the Engineer may merge tested work to master
+with Chief authorization. No deployment during 01:30 through nightly completion.
+
 Instructions for Claude Code when working in this repository. Read this fully before writing or running anything.
 
 ## What this project is
@@ -10,7 +32,7 @@ If `Plan.md` is missing from the repo, stop and ask the user for it before writi
 
 ## Hard constraints — never violate these
 
-1. **Use subscriptions first.** Use ChatGPT via Codex and Claude Pro via Claude Code for agents and text work. Use Gemini API for production images, voice trials and approved model comparisons. Reserve the separate OpenAI API project for a necessary publishing fallback after subscription limits (~85% or errors) and no capable other plan, imminent missed releases from Gemini outage or rate limits, or a small one-time model test. Use the cheapest passing backup, log reason, task, model and cost, and switch back on reset. Verify limits before spending. Warn at 70% and stop before exceeding $80 total or $20 OpenAI per calendar month. No new paid service, subscription or account without permission.
+1. **Follow the current mission policy above.** Use only verified account capabilities and a supported authenticated route. Never use an API key as an included subscription, bypass a platform limit, or spend against an unverified shared account total. Record actual charges once, including setup and retries. Stop API spending at the $150 monthly cutoff. A failed provider operation must remain visible.
 2. **Never commit secrets.** `.env`, `secrets/youtube_token.json`, and anything else holding credentials must be in `.gitignore` from the very first commit, before any code that reads them exists. Verify `git status` doesn't show these files before every commit you make.
 3. **Force private uploads until the owner replies exactly "approved for launch" after reviewing the private full day.** Then publish new approved releases publicly. Never change existing uploads without separate permission.
 4. **Schedule changes are permitted only after a successful full test run.**

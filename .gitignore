@@ -6,6 +6,8 @@ work/*
 logs/*
 !logs/.gitkeep
 state/*.json
+state/*.sqlite
+state/*.sqlite-*
 __pycache__/
 *.pyc
 .venv/

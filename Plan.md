@@ -1,5 +1,11 @@
 # Fully Automated Arabic-Content YouTube Pipeline — Local Cron + Claude CLI (Complete Build)
 
+> **Current mission override, 22 December 2026:** OMA-2 revision 2 and the
+> nightly rules in `AGENTS.md`/`CLAUDE.md` supersede this historical plan's
+> account, budget, work-hour, model, reporting and release assumptions. This
+> plan remains the stage architecture reference. Do not enable the 02:00 job
+> until a full private run and actual-result review pass.
+
 Self-contained build plan. Orchestrated entirely by `cron`/`launchd` on your own machine. Ideation and scripting use the Claude Code CLI against your existing subscription — no LLM API key, no per-token billing. Every other stage (voice, images, video, upload) is fully specified below with working code.
 
 ---

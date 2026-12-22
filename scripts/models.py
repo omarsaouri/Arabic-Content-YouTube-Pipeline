@@ -1,4 +1,9 @@
-"""Subscription-only text calls. Never log raw process output or prompts."""
+"""Verified subscription text calls. Never log raw process output or prompts.
+
+Each call probes the preferred subscription again so a reset takes effect on
+the very next call. The paid API route has no authenticated production adapter;
+exhausting both subscriptions fails closed instead of silently billing an API.
+"""
 from __future__ import annotations
 
 import json
@@ -108,4 +113,4 @@ def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None,
             if reason not in ("timeout", "network", "service", "invalid_json", "empty") or n == attempts:
                 break
             time.sleep(CLI_BACKOFF)
-    raise ModelError("Subscription model attempts exhausted")
+    raise ModelError("subscription_accounts_exhausted; paid_api_adapter_unverified")

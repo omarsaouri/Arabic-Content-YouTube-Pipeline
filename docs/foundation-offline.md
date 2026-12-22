@@ -1,5 +1,9 @@
 # Phase 1 offline review
 
+The revised account and private-run gates are documented in
+[`private-run-readiness.md`](private-run-readiness.md). Its 22 December 2026
+mission policy supersedes the older subscription-only summary below.
+
 This branch has no launch authority. Use only fixture tests until Chief of Staff authorizes a live trial. Production remains on tested master.
 
 ## Local checks

@@ -83,3 +83,12 @@ class Models(unittest.TestCase):
                 with self.assertRaises(models.ModelError):
                     models.ask_json("fixture prompt")
             self.assertFalse(self.calls)
+
+    def test_subscription_reset_returns_to_primary_on_next_call(self) -> None:
+        with patch("models.subprocess.run", self.fake):
+            self.errors = ["429"]
+            models.ask_json("fixture prompt")
+            self.assertEqual(self.calls, ["claude", "codex"])
+            self.calls.clear()
+            models.ask_json("fixture prompt")
+            self.assertEqual(self.calls, ["claude"])
