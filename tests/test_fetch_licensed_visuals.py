@@ -10,6 +10,8 @@ from PIL import Image
 
 import fetch_licensed_visuals as visuals
 from build_zoom_clips import shot_command
+from generate_script import validate_script
+import visual_query
 
 
 class Response:
@@ -24,18 +26,26 @@ class Response:
 
 
 class Commons:
-    def __init__(self, bad_license=False, missing=False):
+    def __init__(self, bad_license=False, missing=False, bad_place=None,
+                 bad_subject=None, bad_year=None):
         self.searches = 0
         self.bad_license, self.missing = bad_license, missing
+        self.bad_place, self.bad_subject, self.bad_year = bad_place, bad_subject, bad_year
         self.images = {}
 
     def get(self, url, **kwargs):
         if url == visuals.API:
             segment = self.searches
             self.searches += 1
+            parts = kwargs.get("params", {}).get("gsrsearch", "fortress Lisbon").split()
+            subject, place = parts[:2]
+            year = next((part for part in parts[2:] if part.isdigit()), "")
+            subject = self.bad_subject or subject
+            place = self.bad_place or place
+            year = str(self.bad_year) if self.bad_year is not None else year
             pages = {}
             for n in range(3 if self.missing else 4):
-                title = f"File:fortress Place{segment} landmark image{n}.jpg"
+                title = f"File:{subject} in {place} {year} image{segment}-{n}.jpg"
                 image_url = f"https://upload.wikimedia.org/wikipedia/commons/{segment}/{n}.jpg"
                 picture = Image.new("RGB", (1280, 720), (20 + segment * 6, 40 + n * 9, 80))
                 picture.paste((170 + n * 15, 190 - segment * 8, 210), (640, 0, 1280, 720))
@@ -45,7 +55,7 @@ class Commons:
                 fields = {"LicenseShortName": "CC BY 4.0" if not self.bad_license else "All rights reserved",
                           "LicenseUrl": "https://creativecommons.org/licenses/by/4.0/",
                           "Artist": "Archive Photographer", "Credit": "Archive Photographer / Commons",
-                          "ImageDescription": f"fortress Place{segment} landmark exterior view {n}"}
+                          "ImageDescription": f"{subject} in {place} {year} view {segment}-{n}"}
                 pages[str(n)] = {"title": title, "imageinfo": [{"mime": "image/jpeg",
                     "descriptionurl": "https://commons.wikimedia.org/wiki/" + title.replace(" ", "_"),
                     "thumburl": image_url,
@@ -55,11 +65,15 @@ class Commons:
 
 
 class LicensedVisuals(unittest.TestCase):
+    PLACES = ("Lisbon", "Jeddah", "Marrakesh", "Cairo", "Fez", "Tunis", "Rabat", "Aleppo")
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(folder.cleanup)
         self.job = Path(folder.name)
-        script = {"subtopics": [{"image_prompt_en": f"fortress Place{i} landmark"} for i in range(8)]}
+        script = {"subtopics": [{"image_prompt_en": f"fortress in {place} archival photograph",
+                 "visual_evidence": {"subject_en": "fortress", "place_en": place,
+                                     "event_year": None}} for place in self.PLACES]}
         self.job.joinpath("script.json").write_text(json.dumps(script))
         timeline = []
         for i in range(8):
@@ -68,6 +82,14 @@ class LicensedVisuals(unittest.TestCase):
                 "duration": 50, "words": [{"text": f"كلمة{i}_{n}", "start": start + n,
                                            "end": start + n + .5} for n in range(50)]})
         self.job.joinpath("timeline.json").write_text(json.dumps(timeline, ensure_ascii=False))
+
+    def set_all_evidence(self, subject, place, year):
+        script = json.loads((self.job / "script.json").read_text())
+        for sub in script["subtopics"]:
+            sub["image_prompt_en"] = f"{subject} in {place} {year} archive photograph"
+            sub["visual_evidence"] = {"subject_en": subject, "place_en": place,
+                                      "event_year": year}
+        (self.job / "script.json").write_text(json.dumps(script))
 
     def test_full_plan_and_safe_rerun(self):
         result = visuals.build(self.job, Commons())
@@ -106,12 +128,13 @@ class LicensedVisuals(unittest.TestCase):
     def test_reject_metadata_and_unsafe_subject(self):
         client = Commons()
         page = next(iter(client.get(visuals.API).json()["query"]["pages"].values()))
-        self.assertIsNotNone(visuals.candidate(page, ["fortress", "place0"], ["place0"], set()))
+        evidence = {"subject_en": "fortress", "place_en": "Lisbon", "event_year": None}
+        self.assertIsNotNone(visuals.candidate(page, evidence))
         page["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-NC 4.0"
-        self.assertIsNone(visuals.candidate(page, ["fortress", "place0"], ["place0"], set()))
+        self.assertIsNone(visuals.candidate(page, evidence))
         page["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY 4.0"
         page["title"] += " prophet"
-        self.assertIsNone(visuals.candidate(page, ["fortress", "place0"], ["place0"], set()))
+        self.assertIsNone(visuals.candidate(page, evidence))
 
     def test_london_2021_rejected_for_jeddah_2009(self):
         client = Commons()
@@ -119,21 +142,64 @@ class LicensedVisuals(unittest.TestCase):
         page["title"] = "File:Flooded street in London 2021.jpg"
         page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
             "Flooded street in London during the 2021 flood")
-        prompt = "flooded street in Jeddah 2009 aerial photo"
-        self.assertIsNone(visuals.candidate(page, visuals.terms(prompt),
-                                           *visuals.named_evidence(prompt)))
-        page["title"] = "File:Flooded street in Jeddah 2009.jpg"
+        evidence = visual_query.validate("flood in Jeddah 2009 aerial photo",
+                {"subject_en": "flood", "place_en": "Jeddah", "event_year": 2009})
+        self.assertIsNone(visuals.candidate(page, evidence))
+        page["title"] = "File:Flood in Jeddah 2009.jpg"
         page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
-            "Flooded street in Jeddah during the 2009 flood")
-        self.assertIsNotNone(visuals.candidate(page, visuals.terms(prompt),
-                                              *visuals.named_evidence(prompt)))
+            "Flood in Jeddah during 2009")
+        self.assertIsNotNone(visuals.candidate(page, evidence))
         page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] += " London 2021"
-        self.assertIsNone(visuals.candidate(page, visuals.terms(prompt),
-                                           *visuals.named_evidence(prompt)))
+        self.assertIsNone(visuals.candidate(page, evidence))
         page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
             "Flooded street in london during the 2009 flood in Jeddah")
-        self.assertIsNone(visuals.candidate(page, visuals.terms(prompt),
-                                           *visuals.named_evidence(prompt)))
+        self.assertIsNone(visuals.candidate(page, evidence))
+        page["title"] = "File:Jeddah skyline 2009.jpg"
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
+            "Flood in Jeddah in 2009")
+        self.assertIsNone(visuals.candidate(page, evidence))
+
+    def test_historical_and_current_packages_and_wrong_matches(self):
+        for subject, place, year in (("earthquake", "Lisbon", 1755),
+                                     ("flood", "Marrakesh", 2023)):
+            with self.subTest(year=year):
+                self.set_all_evidence(subject, place, year)
+                for bad in ({"bad_year": 1531 if year == 1755 else 2021},
+                            {"bad_subject": "skyline"}, {"bad_place": "London"},
+                            {"missing": True}):
+                    with self.assertRaisesRegex(ValueError, "fewer than four"):
+                        visuals.build(self.job, Commons(**bad))
+                    self.assertFalse((self.job / "visual_plan.json").exists())
+                result = visuals.build(self.job, Commons())
+                self.assertEqual(len(result["shots"]), 80)
+                (self.job / "visual_plan.json").unlink()
+                import shutil
+                shutil.rmtree(self.job / "visual_assets")
+
+    def test_ambiguous_prompts_and_fresh_script_validation_hold(self):
+        narration = "هذا خبر قصير. لكن ما حدث بعده غيّر كل شيء بشكل جذري ومفاجئ للجميع. لماذا؟"
+        good = {"video_title": "عنوان", "description": "وصف", "intro": narration,
+                "outro": narration, "subtopics": [{"bubble_title": "خبر",
+                  "image_prompt_en": "earthquake in Lisbon 1755 archive photograph",
+                  "visual_evidence": {"subject_en": "earthquake", "place_en": "Lisbon",
+                                      "event_year": 1755}, "narration": narration} for _ in range(8)]}
+        self.assertEqual(len(validate_script(good, require_visual_evidence=True)["subtopics"]), 8)
+        with self.assertRaisesRegex(ValueError, "visual evidence"):
+            validate_script({**good, "subtopics": [{"bubble_title": "خبر",
+                    "image_prompt_en": "Sunset over fortress", "narration": narration}
+                    for _ in range(8)]},
+                require_visual_evidence=True)
+        for value in ({"subject_en": "fortress", "place_en": "Sunset", "event_year": None},
+                      {"subject_en": "fortress", "place_en": "Lisbon", "event_year": 975},
+                      {"subject_en": "skyline", "place_en": "Lisbon", "event_year": None}):
+            with self.assertRaises(ValueError):
+                visual_query.validate("Sunset over fortress in Lisbon", value)
+        with self.assertRaisesRegex(ValueError, "must say"):
+            visual_query.validate("Sunset over Lisbon fortress",
+                {"subject_en": "fortress", "place_en": "Lisbon", "event_year": None})
+        with self.assertRaisesRegex(ValueError, "1000"):
+            visual_query.validate("earthquake in Lisbon 975 archive photograph",
+                {"subject_en": "earthquake", "place_en": "Lisbon", "event_year": 975})
 
 
 if __name__ == "__main__":

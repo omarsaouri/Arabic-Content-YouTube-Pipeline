@@ -38,8 +38,8 @@ PYTHONPATH="$PWD/scripts" PATH=/Users/omarsaouri/Coding/Arabic-Content-YouTube-P
 git diff --check
 ```
 
-Doctor and syntax checks passed; the corrected suite passed 82 tests in
-18.782 seconds. The
+Doctor and syntax checks passed; the latest full suite passed 84 tests in
+19.127 seconds. The
 non-master launcher rejection returned 2 without creating a job. Git's diff
 check passed. The Mac CLI discovery check found no `claude`, `codex`,
 `antigravity`, `gemini`, or `gh` command on the runner PATH; no login was tried.
@@ -55,6 +55,20 @@ The resolver fixture and doctor both check the master project root; the
 worktree doctor reports the same shared prefix.
 Worktree setup with the shared `/bin` path exited successfully after doctor,
 without reinstalling or changing the shared prefix.
+
+Second Chief review correction: fresh generated scripts now require an explicit
+`visual_evidence` subject, named place and event year per segment. Script
+validation rejects generic settings and the ambiguous “Sunset over fortress”
+prompt before narration. Archive candidates must identify that subject and
+place independently in both file title and description, with an exact event
+year from 1000–2099 when supplied. A 1531 Lisbon earthquake cannot serve 1755;
+a Marrakesh skyline cannot serve a flood. Positive Lisbon 1755 earthquake and
+Marrakesh 2023 flood fixtures each create a complete 80-shot package; altered
+place, subject, year, rights or asset count holds without publishing a plan.
+This conservative match may pause a genuine story when Commons metadata is
+sparse. In that case, a human-reviewed exact-script package remains the
+existing recovery path. The latest test count and commit are reported in the
+task completion note.
 
 Rollback before merge: delete this worktree/branch after preserving the commit
 reference. After merge: revert the OMA-18 commits in reverse order, leaving job directories,

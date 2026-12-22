@@ -288,7 +288,7 @@ if Path(__file__).stem == os.getenv('PAUSE'):
     def test_composed_resume(self) -> None:
         import json
         from tests.test_upload import Upload, make_test_key, sign_fixture
-        for name in ("studio", "visual_plan", "topics", "generate_script", "generate_idea", "critique_script",
+        for name in ("studio", "visual_plan", "visual_query", "topics", "generate_script", "generate_idea", "critique_script",
                      "upload_youtube", "update_state", "review_gate", "export_checks"):
             shutil.copy(Path("scripts") / (name + ".py"), self.root / "scripts")
         # This fixture exercises signed review and resume; media and plan
@@ -340,6 +340,13 @@ def ask_json(prompt, research=False, record_writer=False, exclude=None):
 """)
         fixture = self.root / "fixture"
         Upload().fixture(fixture)
+        script_file = fixture / "script.json"
+        prepared_script = json.loads(script_file.read_text())
+        for sub in prepared_script["subtopics"]:
+            sub["image_prompt_en"] = "fortress in Lisbon archive photograph"
+            sub["visual_evidence"] = {"subject_en": "fortress", "place_en": "Lisbon",
+                                      "event_year": None}
+        script_file.write_text(json.dumps(prepared_script, ensure_ascii=False))
         (self.root / "scripts/render_final.py").write_text("""
 import shutil
 from config import WORK

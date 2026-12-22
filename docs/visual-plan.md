@@ -167,11 +167,18 @@ resumed through a different renderer version.
 
 When an exact-script reviewed package is absent, `build_visual_plan.py` asks
 Wikimedia Commons for four bitmap files per segment using the script's English
-visual prompt. It accepts only files whose Commons metadata records a supported
+visual prompt. Fresh `generate_script.py` output must include each subtopic's
+`visual_evidence` with `subject_en` (specific event or object), `place_en`
+(named place), and `event_year` (1000–2099 integer or null). The prompt must
+contain the exact phrase `<subject_en> in <place_en>` and the same year when
+given. Ambiguous prompts hold before network access. Older scripts without
+this record remain usable only with explicit/manual reviewed packages.
+It accepts only files whose Commons metadata records a supported
 CC license and canonical license URL, artist, credit, description, HTTPS file
-page and image URL, matching subject terms, every named place and the event
-year when provided. Other years and conflicting named locations reject a
-candidate. Prompts without an identifiable named place hold. It rejects named sensitive or synthetic subjects and files too small
+page and image URL. Both the title and description must independently name
+the subject and place, and the event year when given. Other historical or
+current years and conflicting named locations reject a candidate. It rejects
+named sensitive or synthetic subjects and files too small
 or visually uniform for distinct details. Every segment uses four source
 images and six nonoverlapping left/right detail views, timed to ten actual
 spoken words. The plan binds hashes of the script, timeline and exact asset

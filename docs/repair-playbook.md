@@ -133,3 +133,20 @@ marked as examples.
 - Cause: the shared prefix changed while a separate worktree was in use. The branch did not modify it.
 - Fix: doctor accepts the two observed tested pip versions, 25.3 and 26.3.1; setup still pins a clean local install to 25.3. Do not mutate the concurrent shared prefix to downgrade pip.
 - Check: doctor reports the actual version and all direct imports; the full project test suite still passes.
+
+## Archive search matched unrelated events (observed, 22 Dec 2026)
+
+- Symptom: a Commons result with a shared generic word or location passed an
+  automatic visual search for a different event.
+- Exact examples: “Lisbon earthquake 1531” passed for 1755, “Marrakesh skyline
+  2023” passed for a flood, and “Sunset over Lisbon fortress” passed when the
+  prompt gave no real named place.
+- Cause: implicit prompt parsing treated capitalization as a place, checked
+  only years 1800–2099 and allowed place/year to substitute for event evidence.
+- Fix: new scripts declare subject, named place and exact year separately;
+  validation requires the explicit `<subject> in <place>` phrase. Both Commons
+  title and description must state subject/place/year independently. Old scripts
+  need a reviewed manual package; insufficient automatic evidence holds.
+- Check: `doctor.sh --offline` runs these query regressions, and
+  `tests/test_fetch_licensed_visuals.py` exercises positive 1755/2023 packages
+  plus mismatched subject, place, date and too few assets.

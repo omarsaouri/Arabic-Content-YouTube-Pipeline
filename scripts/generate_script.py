@@ -8,6 +8,7 @@ import sys
 
 from config import CHANNEL_NAME
 from models import ask_json
+import visual_query
 
 from config import WORK
 N_SUBTOPICS = 8
@@ -67,9 +68,11 @@ Return ONLY raw JSON in exactly this shape, no markdown fences:
             the {n} sub-topics without listing them mechanically",
   "subtopics": [
     {{"bubble_title": "2-3 word Arabic label for the on-screen bubble",
-      "image_prompt_en": "short English phrase describing the visual for
-                           image generation/search, e.g. 'flooded street in
-                           Jeddah 2009, aerial photo'",
+      "image_prompt_en": "concrete English archive search phrase containing the exact
+                           subject, named place and event year when known, e.g.
+                           'flood in Jeddah 2009, damaged street photograph'",
+      "visual_evidence": {{"subject_en": "flood", "place_en": "Jeddah",
+                           "event_year": 2009}},
       "narration": "30-45 second narration segment (roughly 90-130 Arabic
                     words), natural spoken register, vivid but factual"}},
     ... exactly {n} of these, one per sub-topic ...
@@ -78,6 +81,17 @@ Return ONLY raw JSON in exactly this shape, no markdown fences:
            one simple, concrete question directly about this video's story subject,
            explicitly inviting the viewer to answer in the comments"
 }}
+
+Replace the example visual_evidence values for every segment. subject_en must
+be a specific event or object, not a generic skyline or sunset. place_en must
+name a real place. event_year is an integer from 1000 through 2099 for a dated
+event, or JSON null when the narrated subject is undated; never quote the year.
+Write image_prompt_en with the exact words '<subject_en> in <place_en>' in that
+order, followed by the year when known. The archive must be able to show that precise subject at that precise place and
+event year. If no suitable archive image exists, choose a different concrete
+subject from the narration; never substitute a generic city view or another
+historical event. The search phrase must contain the exact subject, place and
+year from visual_evidence. A missing place or unclear event must fail validation.
 
 Use natural spoken MSA, no overly literary/written register.
 Keep every bubble_title under 18 characters so it fits under the on-screen bubble.
@@ -144,7 +158,7 @@ def _check_banned_phrases(text: str, label: str) -> None:
             raise ValueError(f"{label} contains banned stock phrase {phrase!r}: {text!r}")
 
 
-def validate_script(script: object) -> dict:
+def validate_script(script: object, *, require_visual_evidence: bool = False) -> dict:
     """Raise clearly here rather than letting malformed data reach the TTS/grid stages."""
     if not isinstance(script, dict):
         raise ValueError(f"expected a JSON object, got {type(script).__name__}")
@@ -161,6 +175,13 @@ def validate_script(script: object) -> dict:
         for key in SUBTOPIC_KEYS:
             if not isinstance(sub, dict) or not str(sub.get(key, "")).strip():
                 raise ValueError(f"subtopic {i} is missing a non-empty '{key}'")
+    has_evidence = any("visual_evidence" in sub for sub in subs)
+    if require_visual_evidence or has_evidence:
+        for i, sub in enumerate(subs):
+            try:
+                visual_query.validate(sub["image_prompt_en"], sub.get("visual_evidence"))
+            except ValueError as exc:
+                raise ValueError(f"subtopic {i} visual evidence: {exc}") from exc
 
     # Over-long titles are rejected by the YouTube API, so catch it before the upload stage.
     if len(script["video_title"]) > TITLE_MAX_CHARS:
@@ -199,7 +220,8 @@ def main() -> None:
             channel_name=CHANNEL_NAME,
         )
         try:
-            script = validate_script(ask_json(prompt, record_writer=True))
+            script = validate_script(ask_json(prompt, record_writer=True),
+                                     require_visual_evidence=True)
             break
         except ValueError:
             print(f"Script attempt {attempt}/{SCRIPT_GEN_ATTEMPTS} failed validation")

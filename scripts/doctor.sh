@@ -56,6 +56,26 @@ if not features.check("raqm"):
 print("PASS: Pillow libraqm Arabic shaping")
 PY
 fi
+if [ -x "$TOOLCHAIN/bin/python" ]; then
+    "$TOOLCHAIN/bin/python" - "$PROJECT_DIR/scripts" <<'PY' || FAILURES=$((FAILURES + 1))
+import sys
+sys.path.insert(0, sys.argv[1])
+from visual_query import validate
+good = {"subject_en": "earthquake", "place_en": "Lisbon", "event_year": 1755}
+assert validate("earthquake in Lisbon 1755 archive photograph", good) == good
+for prompt, evidence in (
+    ("Sunset over fortress", {"subject_en": "fortress", "place_en": "Sunset", "event_year": None}),
+    ("Lisbon earthquake 1531", good),
+    ("skyline in Marrakesh 2023", {"subject_en": "flood", "place_en": "Marrakesh", "event_year": 2023}),
+):
+    try:
+        validate(prompt, evidence)
+    except ValueError:
+        continue
+    raise AssertionError(f"FAIL: ambiguous visual query accepted: {prompt}")
+print("PASS: visual query evidence regression checks")
+PY
+fi
 if [ -x "$TOOLCHAIN/bin/pip" ]; then
     pip_version="$($TOOLCHAIN/bin/pip --version 2>&1)"
     case "$pip_version" in
