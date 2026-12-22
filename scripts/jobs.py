@@ -54,7 +54,7 @@ def main() -> None:
         sys.exit("Invalid SKIP_UPLOAD")
     if os.getenv("SKIP_UPLOAD") != "1" and os.getenv("PRIVACY_STATUS") != "private":
         sys.exit("Upload requires explicit PRIVACY_STATUS=private")
-    if args.resume:
+    if args.resume is not None:
         job = checked_job(args.resume)
         if not (job / "studio").is_dir():
             sys.exit("Resume requires a completed Studio export")
@@ -65,7 +65,7 @@ def main() -> None:
         job = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-"), dir=JOBS))
     os.set_inheritable(fd, True)
     os.environ.update(PIPELINE_LOCK_FD=str(fd), PIPELINE_JOB=job.name,
-                      PYTHON=sys.executable, RESUME="1" if args.resume else "0")
+                      PYTHON=sys.executable, RESUME="1" if args.resume is not None else "0")
     os.execv("/bin/bash", ["bash", "scripts/stages.sh"])
 
 

@@ -101,6 +101,43 @@ if Path(__file__).stem == os.getenv('PAUSE'):
             self.assertFalse((self.root / "jobs").exists())
             self.assertFalse((self.root / "calls").exists())
 
+    def test_empty_resume_never_starts_a_job(self) -> None:
+        with self.launch("--resume", "") as p:
+            _, err = p.communicate(timeout=5)
+            self.assertNotEqual(p.returncode, 0, err)
+        self.assertFalse((self.root / "jobs").exists())
+        self.assertFalse((self.root / "calls").exists())
+
+    def test_launcher_strips_keys_before_first_child_and_after_env(self) -> None:
+        shutil.copy("run_pipeline.sh", self.root / "run_pipeline.sh")
+        (self.root / ".env").write_text(
+            "OPENAI_API_KEY=fixture-from-env\nANTHROPIC_API_KEY=fixture-from-env\n"
+            "GEMINI_API_KEY=fixture-from-env\n")
+        local_bin = self.root / ".local" / "bin"
+        local_bin.mkdir(parents=True)
+        venv_bin = self.root / ".venv" / "bin"
+        venv_bin.mkdir(parents=True)
+        guard = ("for key in OPENAI_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN "
+                 "GEMINI_API_KEY GOOGLE_API_KEY; do\n"
+                 "  if declare -p \"$key\" >/dev/null 2>&1; then exit 71; fi\n"
+                 "done\n")
+        for path, action in (
+            (self.root / "bin" / "dirname", "printf '.\\n'"),
+            (local_bin / "mkdir", '/bin/mkdir "$@"'),
+            (venv_bin / "python", "true"),
+        ):
+            path.write_text("#!/bin/bash\n" + guard +
+                            f"printf '{path.name}\\n' >> checks\n" + action + "\n")
+            path.chmod(0o700)
+        result = subprocess.run(
+            ["/bin/bash", "run_pipeline.sh"], cwd=self.root,
+            env={"HOME": str(self.root), "PATH": str(self.root / "bin") + ":/usr/bin:/bin",
+                 "OPENAI_API_KEY": "fixture-inherited", "ANTHROPIC_AUTH_TOKEN": "fixture-inherited",
+                 "GOOGLE_API_KEY": "fixture-inherited", "SKIP_UPLOAD": "1"},
+            capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "checks").read_text(), "dirname\nmkdir\npython\n")
+
     def test_bad_path(self) -> None:
         for name in ("../work", "/tmp", ".", "a b"):
             with self.assertRaises(ValueError):
