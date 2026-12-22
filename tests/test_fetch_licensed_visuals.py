@@ -5,12 +5,16 @@ from pathlib import Path
 import tempfile
 import unittest
 import subprocess
+from unittest.mock import patch
 
 from PIL import Image
 
 import fetch_licensed_visuals as visuals
+import studio
 from build_zoom_clips import shot_command
+from critique_script import AXES
 from generate_script import validate_script
+from topics import FLOORS
 import visual_query
 
 
@@ -27,10 +31,11 @@ class Response:
 
 class Commons:
     def __init__(self, bad_license=False, missing=False, bad_place=None,
-                 bad_subject=None, bad_year=None):
+                 bad_subject=None, bad_year=None, missing_credit=False):
         self.searches = 0
         self.bad_license, self.missing = bad_license, missing
         self.bad_place, self.bad_subject, self.bad_year = bad_place, bad_subject, bad_year
+        self.missing_credit = missing_credit
         self.images = {}
 
     def get(self, url, **kwargs):
@@ -57,6 +62,8 @@ class Commons:
                           "LicenseUrl": "https://creativecommons.org/licenses/by/4.0/",
                           "Artist": "Archive Photographer", "Credit": "Archive Photographer / Commons",
                           "ImageDescription": f"{subject} in {place} {year} view {segment}-{n}"}
+                if self.missing_credit:
+                    del fields["Credit"]
                 pages[str(n)] = {"title": title, "imageinfo": [{"mime": "image/jpeg",
                     "descriptionurl": "https://commons.wikimedia.org/wiki/" + title.replace(" ", "_"),
                     "thumburl": image_url,
@@ -119,7 +126,8 @@ class LicensedVisuals(unittest.TestCase):
         self.assertEqual(len(list((self.job / "visual_assets").glob("*.jpg"))), 32)
 
     def test_missing_rights_or_images_never_publish(self):
-        for client in (Commons(bad_license=True), Commons(missing=True)):
+        for client in (Commons(bad_license=True), Commons(missing=True),
+                       Commons(missing_credit=True)):
             with self.subTest(client=client.__dict__):
                 with self.assertRaisesRegex(ValueError, "fewer than four"):
                     visuals.build(self.job, client)
@@ -130,7 +138,13 @@ class LicensedVisuals(unittest.TestCase):
         client = Commons()
         page = next(iter(client.get(visuals.API).json()["query"]["pages"].values()))
         evidence = {"subject_en": "fortress", "place_en": "Lisbon", "event_year": None}
-        self.assertIsNotNone(visuals.candidate(page, evidence))
+        selected = visuals.candidate(page, evidence)
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected[1]["creator"], "Archive Photographer")
+        self.assertEqual(selected[1]["credit"], "Archive Photographer / Commons")
+        credit = page["imageinfo"][0]["extmetadata"].pop("Credit")
+        self.assertIsNone(visuals.candidate(page, evidence))
+        page["imageinfo"][0]["extmetadata"]["Credit"] = credit
         page["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-NC 4.0"
         self.assertIsNone(visuals.candidate(page, evidence))
         page["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY 4.0"
@@ -168,7 +182,8 @@ class LicensedVisuals(unittest.TestCase):
                 self.set_all_evidence(subject, place, year)
                 for bad in ({"bad_year": 1531 if year == 1755 else 2021},
                             {"bad_subject": "skyline"}, {"bad_place": "London"},
-                            {"missing": True}):
+                            {"bad_place": place + " falls"}, {"missing": True},
+                            {"missing_credit": True}):
                     with self.assertRaisesRegex(ValueError, "fewer than four"):
                         visuals.build(self.job, Commons(**bad))
                     self.assertFalse((self.job / "visual_plan.json").exists())
@@ -184,6 +199,9 @@ class LicensedVisuals(unittest.TestCase):
         evidence = visual_query.validate("earthquake in Lisbon 1755 archive photograph",
             {"subject_en": "earthquake", "place_en": "Lisbon", "event_year": 1755})
         for value in ("Earthquake in Lisbon Falls 1755",
+                      "Earthquake in Lisbon falls 1755",
+                      "Earthquake in Lisbon fAlLs 1755",
+                      "Earthquake in Lisbon 1755 near Lisbon falls",
                       "Earthquake in Lisbon 1755 (1531_version)"):
             page["title"] = "File:" + value + ".jpg"
             page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = value
@@ -191,6 +209,9 @@ class LicensedVisuals(unittest.TestCase):
         page["title"] = "File:Earthquake in Lisbon 1755.jpg"
         page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
             "Earthquake in Lisbon 1755")
+        self.assertIsNotNone(visuals.candidate(page, evidence))
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = (
+            "Earthquake in Lisbon during 1755, archival photograph")
         self.assertIsNotNone(visuals.candidate(page, evidence))
         multi = visual_query.validate("earthquake in New York 1755 archive photograph",
             {"subject_en": "earthquake", "place_en": "New York", "event_year": 1755})
@@ -200,6 +221,35 @@ class LicensedVisuals(unittest.TestCase):
         self.assertIsNotNone(visuals.candidate(page, multi))
         with self.assertRaisesRegex(ValueError, "place"):
             visual_query.validate("earthquake in Lisbon Falls 1755 archive photograph", evidence)
+        for suffix in ("falls", "fAlLs"):
+            with self.assertRaisesRegex(ValueError, "place"):
+                visual_query.validate(f"earthquake in Lisbon {suffix} 1755 archive photograph",
+                                      evidence)
+        self.assertEqual(visual_query.validate(
+            "earthquake in Lisbon during 1755 archive photograph", evidence), evidence)
+
+    def test_commons_credit_survives_visual_plan_and_studio_export(self):
+        plan = visuals.build(self.job, Commons())
+        self.assertEqual({source["credit"] for source in plan["sources"].values()},
+                         {"Archive Photographer / Commons"})
+        (self.job / "visual_attribution.json").write_text(json.dumps(plan))
+        (self.job / "idea.json").write_text(json.dumps({"topic": "قصة", "country": "المغرب",
+            "category": "history", **{k + "_score": 10 for k in FLOORS}}))
+        (self.job / "script_critique.json").write_text(json.dumps({
+            "passed": True, "failing_axes": [], "medians": {axis: 5 for axis in AXES}}))
+        (self.job / "final_video.mp4").write_bytes(b"fixture video")
+        (self.job / "grid.png").write_bytes(b"fixture grid")
+        script = json.loads((self.job / "script.json").read_text())
+        script["video_title"] = "عنوان"
+        script["description"] = "وصف"
+        with patch.object(studio, "validate_script", return_value=script):
+            exported = studio.export(self.job)
+        self.assertIn("Archive Photographer / Commons (CC-BY-4.0)",
+                      exported["description"])
+        self.assertEqual((self.job / "studio" / "description.txt").read_text(),
+                         exported["description"])
+        self.assertEqual(json.loads((self.job / "studio" / "visual_attribution.json").read_text()),
+                         plan)
 
     def test_ambiguous_prompts_and_fresh_script_validation_hold(self):
         narration = "هذا خبر قصير. لكن ما حدث بعده غيّر كل شيء بشكل جذري ومفاجئ للجميع. لماذا؟"

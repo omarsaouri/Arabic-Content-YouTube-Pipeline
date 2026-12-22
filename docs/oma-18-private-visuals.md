@@ -76,6 +76,14 @@ for Lisbon, and year extraction detects `1531_version` beside the expected
 still build full 80-shot plans. Doctor includes both regressions. The latest
 full suite count is reported in the task completion note.
 
+Fourth Chief review correction: the Commons `Credit` field is required and
+kept separately from `Artist` through the visual plan, attribution JSON and
+Studio description. Missing credit holds package creation. Place matching
+rejects lowercase or mixed-case geographic suffixes such as `Lisbon falls`
+while accepting ordinary descriptive prose after Lisbon. Doctor and the
+isolated Commons fixture cover these regressions. The current full-suite
+result and commit are reported in the task completion note.
+
 Rollback before merge: delete this worktree/branch after preserving the commit
 reference. After merge: revert the OMA-18 commits in reverse order, leaving job directories,
 review artifacts and upload ledger untouched. Never erase a pending/confirmed

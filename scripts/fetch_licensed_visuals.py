@@ -67,9 +67,10 @@ def candidate(page: dict, evidence: dict) -> tuple[str, dict] | None:
     title = plain(page.get("title", ""))
     description = meta(info, "ImageDescription")
     artist = meta(info, "Artist")
-    credit = artist
+    credit = meta(info, "Credit")
     text = f"{title} {description}".casefold()
-    if (not rights or not artist or len(artist) > 80 or not description or not credit
+    if (not rights or not artist or len(artist) > 80 or not description
+            or not credit or len(credit) > 500
             or meta(info, "Restrictions")
             or any(term in text for term in UNSAFE)):
         return None

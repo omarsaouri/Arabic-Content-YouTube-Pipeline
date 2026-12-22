@@ -164,3 +164,21 @@ marked as examples.
 - Check: doctor rejects both bad prompts and accepts New York; the visual
   fixture rejects both bad metadata records and builds complete plans for
   Lisbon, New York and Marrakesh examples.
+
+## Commons credit was replaced and lowercase place suffix passed (observed, 22 Dec 2026)
+
+- Symptom: a Commons file's `Credit` value `Archive Photographer / Commons`
+  became only `Archive Photographer` in the visual plan and Studio description;
+  removing `Credit` still produced a candidate. `Lisbon falls` also passed as
+  Lisbon when its suffix began lowercase.
+- Exact review failures: `candidate()` returned the artist despite a missing
+  `Credit`, and returned a candidate for `Earthquake in Lisbon falls 1755`.
+- Cause: candidate assigned `credit = artist`; place matching treated all
+  lowercase trailing words as descriptive prose.
+- Fix: require the supplied Commons `Credit` field and carry it separately from
+  `Artist`; reject known geographic suffixes independent of case while allowing
+  ordinary lowercase prose such as `Lisbon during 1755`.
+- Check: doctor asserts credit preservation and missing-credit rejection plus
+  lowercase and mixed-case suffix rejection. The Commons fixture verifies the
+  unchanged credit in the visual plan, attribution record and Studio export;
+  missing credit yields no plan.

@@ -61,6 +61,7 @@ if [ -x "$TOOLCHAIN/bin/python" ]; then
 import sys
 sys.path.insert(0, sys.argv[1])
 from visual_query import validate
+from fetch_licensed_visuals import candidate
 good = {"subject_en": "earthquake", "place_en": "Lisbon", "event_year": 1755}
 assert validate("earthquake in Lisbon 1755 archive photograph", good) == good
 multi = {"subject_en": "earthquake", "place_en": "New York", "event_year": 1755}
@@ -70,6 +71,8 @@ for prompt, evidence in (
     ("Lisbon earthquake 1531", good),
     ("skyline in Marrakesh 2023", {"subject_en": "flood", "place_en": "Marrakesh", "event_year": 2023}),
     ("earthquake in Lisbon Falls 1755", good),
+    ("earthquake in Lisbon falls 1755", good),
+    ("earthquake in Lisbon fAlLs 1755", good),
     ("earthquake in Lisbon 1755 (1531_version)", good),
 ):
     try:
@@ -78,6 +81,21 @@ for prompt, evidence in (
         continue
     raise AssertionError(f"FAIL: ambiguous visual query accepted: {prompt}")
 print("PASS: visual query evidence regression checks")
+assert validate("earthquake in Lisbon during 1755 archive photograph", good) == good
+page = {"title": "File:Earthquake in Lisbon 1755.jpg", "imageinfo": [{
+    "mime": "image/jpeg",
+    "descriptionurl": "https://commons.wikimedia.org/wiki/File:Earthquake_in_Lisbon_1755.jpg",
+    "thumburl": "https://upload.wikimedia.org/wikipedia/commons/a/b/test.jpg",
+    "extmetadata": {key: {"value": value} for key, value in {
+        "LicenseShortName": "CC BY 4.0",
+        "LicenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "Artist": "Archive Photographer",
+        "Credit": "Archive Photographer / Commons",
+        "ImageDescription": "Earthquake in Lisbon during 1755"}.items()}}]}
+assert candidate(page, good)[1]["credit"] == "Archive Photographer / Commons"
+del page["imageinfo"][0]["extmetadata"]["Credit"]
+assert candidate(page, good) is None
+print("PASS: Commons credit required and preserved")
 PY
 fi
 if [ -x "$TOOLCHAIN/bin/pip" ]; then

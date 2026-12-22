@@ -16,6 +16,11 @@ GENERIC_SUBJECT = {"sunset", "sunrise", "skyline", "street", "city", "town", "vi
 YEAR = re.compile(r"(?<!\d)\d{3,4}(?!\d)")
 PLACE = re.compile(r"[A-Z][A-Za-zÀ-ÿ'-]*(?: [A-Z][A-Za-zÀ-ÿ'-]*){0,2}\Z")
 SUBJECT = re.compile(r"[A-Za-z][A-Za-z'-]*(?: [A-Za-z][A-Za-z'-]*){0,2}\Z")
+# A case variant in Commons metadata must not turn another named place into
+# generic prose: "Lisbon falls" is still a different location from Lisbon.
+PLACE_SUFFIXES = {"falls", "city", "town", "village", "bay", "valley", "river",
+                  "district", "province", "county", "region", "island", "islands",
+                  "mountain", "mountains", "lake", "port", "heights", "beach", "cape"}
 
 
 def whole(text: str, phrase: str) -> bool:
@@ -27,15 +32,20 @@ def place_match(text: str, place: str) -> bool:
     """Require a complete place after a location preposition.
 
     `Lisbon` must not match `Lisbon Falls`, and `New York` must match as a
-    complete multiword name. Generic trailing prose starts lowercase.
+    complete multiword name. Ordinary descriptive prose may start lowercase.
     """
     pattern = (rf"(?i:(?<![A-Za-z])(?:in|at|near)\s+(?:the\s+)?"
                rf"{re.escape(place)})(?=$|[^A-Za-z0-9_-])")
+    matched = False
     for match in re.finditer(pattern, text):
         remainder = text[match.end():]
-        if not re.match(r"\s+[A-Z][A-Za-zÀ-ÿ'-]*(?=$|[^A-Za-zÀ-ÿ])", remainder):
-            return True
-    return False
+        following = re.match(r"\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*)(?=$|[^A-Za-zÀ-ÿ])",
+                             remainder)
+        if following and (following.group(1)[0].isupper()
+                          or following.group(1).casefold() in PLACE_SUFFIXES):
+            return False
+        matched = True
+    return matched
 
 
 def validate(prompt: str, value: object) -> dict:
