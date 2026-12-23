@@ -6,8 +6,8 @@ stage runs normally; source failures still surface.
 
 | Artifact | Key inputs and version | Expiry | Current behavior |
 |---|---|---|---|
-| Advisory trends | Previous-day query date, region list, YouTube source availability, fetcher source hash | 24 hours | Reuse titles without re-querying; quality floor still selects ideas. |
-| Wikimedia Commons image bytes | Exact thumbnail URL and size-policy version | 30 days | Reuse verified bytes; checksum, decode and dimensions are checked on every hit. License metadata is still fetched for each new visual plan. |
+| Advisory trends | Previous-day query date, region list, YouTube source availability, fetcher source hash | 24 hours | Cache complete, nonempty results only. Partial results inform the current job and the next job retries the sources. Cache I/O failures are logged and leave advisory output available. |
+| Wikimedia Commons image bytes | Exact thumbnail URL, Commons original file SHA-1 and upload timestamp, and cache schema | 30 days | Use the revision fields returned alongside current license metadata. Download directly when either revision field is unavailable. Check cached bytes, decoding and dimensions on every hit. |
 | Voice segment | Exact text, voice, rate, boundary type and installed edge-tts version | None | Reuse audio and word timings after checksum and monotonicity checks. A failed later segment does not require synthesizing earlier successful segments. |
 
 A job can already resume after prepared-input review with `--continue-visual`

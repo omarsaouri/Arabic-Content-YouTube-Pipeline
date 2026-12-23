@@ -142,6 +142,10 @@ class LicensedVisuals(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertEqual(selected[1]["creator"], "Archive Photographer")
         self.assertEqual(selected[1]["credit"], "Archive Photographer / Commons")
+        self.assertIsNone(selected[2])
+        revision = ("a" * 40, "2026-12-20T00:00:00Z")
+        page["imageinfo"][0].update(sha1=revision[0], timestamp=revision[1])
+        self.assertEqual(visuals.candidate(page, evidence)[2], revision)
         credit = page["imageinfo"][0]["extmetadata"].pop("Credit")
         self.assertIsNone(visuals.candidate(page, evidence))
         page["imageinfo"][0]["extmetadata"]["Credit"] = credit

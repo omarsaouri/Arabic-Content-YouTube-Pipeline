@@ -40,30 +40,34 @@ def _trend_cache_path() -> pathlib.Path:
 
 
 def _cached_trends(path: pathlib.Path) -> list[dict] | None:
-    if not path.is_file() or time.time() - path.stat().st_mtime >= TREND_TTL_SECONDS:
-        return None
     try:
+        if time.time() - path.stat().st_mtime >= TREND_TTL_SECONDS:
+            return None
         items = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(items, list) or any(
+        if not isinstance(items, list) or not items or any(
                 not isinstance(item, dict) or not isinstance(item.get("title"), str)
                 for item in items):
             raise ValueError("invalid trend cache")
         return items
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
         print(f"TRENDING: cache rejected: {type(exc).__name__}", file=sys.stderr)
         return None
 
 
 def _save_trends(path: pathlib.Path, items: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".json", mode="w",
-                                     encoding="utf-8", delete=False) as temporary:
-        temp_path = pathlib.Path(temporary.name)
-        json.dump(items, temporary, ensure_ascii=False, indent=2)
+    temp_path = None
     try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".json", mode="w",
+                                         encoding="utf-8", delete=False) as temporary:
+            temp_path = pathlib.Path(temporary.name)
+            json.dump(items, temporary, ensure_ascii=False, indent=2)
         os.replace(temp_path, path)
     finally:
-        temp_path.unlink(missing_ok=True)
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 ATTEMPTS = 3          # bounded retries, per source — never a while-true loop
 BACKOFF = 3            # seconds, multiplied by attempt number
@@ -101,7 +105,7 @@ def _is_noisy_category(category_id: str) -> bool:
     return category_id in YT_NOISE_CATEGORY_IDS
 
 
-def fetch_wikimedia_trending() -> list[dict]:
+def fetch_wikimedia_trending() -> tuple[list[dict], bool]:
     """Top Arabic Wikipedia articles from yesterday (today isn't aggregated yet)."""
     yesterday = datetime.date.today() - datetime.timedelta(days=1)
     url = (f"https://wikimedia.org/api/rest_v1/metrics/pageviews/top/ar.wikipedia.org/"
@@ -120,7 +124,7 @@ def fetch_wikimedia_trending() -> list[dict]:
                 time.sleep(BACKOFF * attempt)
     else:
         print("TRENDING: wikimedia source exhausted retries, yielding nothing", file=sys.stderr)
-        return []
+        return [], False
 
     out = []
     for a in articles:
@@ -130,14 +134,14 @@ def fetch_wikimedia_trending() -> list[dict]:
         out.append({"title": title.replace("_", " "), "source": "wikimedia"})
         if len(out) >= WIKI_TOP_N:
             break
-    return out
+    return out, bool(out)
 
 
-def fetch_youtube_trending() -> list[dict]:
+def fetch_youtube_trending() -> tuple[list[dict], bool]:
     """Top trending YouTube titles per Arab region. Reuses upload_youtube's OAuth token."""
     if not TOKEN_PATH.exists():
         print(f"TRENDING: {TOKEN_PATH} absent, skipping YouTube trending source", file=sys.stderr)
-        return []
+        return [], True
 
     # Reuse the exact credential-loading pattern from upload_youtube.get_credentials()
     # rather than importing it, to keep this stage's failure mode fully self-contained
@@ -161,9 +165,10 @@ def fetch_youtube_trending() -> list[dict]:
     except (OSError, ValueError, KeyError, ImportError) as exc:
         print(f"TRENDING: YouTube credential setup failed: {type(exc).__name__}",
               file=sys.stderr)
-        return []
+        return [], False
 
     out = []
+    complete = True
     for region in YT_REGIONS:
         for attempt in range(1, ATTEMPTS + 1):
             try:
@@ -184,33 +189,33 @@ def fetch_youtube_trending() -> list[dict]:
                     time.sleep(BACKOFF * attempt)
         else:
             print(f"TRENDING: youtube region {region} exhausted retries, skipping", file=sys.stderr)
-    return out
+            complete = False
+    return out, complete and bool(out)
 
 
 def main() -> None:
     WORK.mkdir(exist_ok=True)
-    cache_path = _trend_cache_path()
-    cached = _cached_trends(cache_path)
+    cache_path = None
+    cached = None
+    try:
+        cache_path = _trend_cache_path()
+        cached = _cached_trends(cache_path)
+    except OSError as exc:
+        print(f"TRENDING: cache path unavailable: {type(exc).__name__}", file=sys.stderr)
     if cached is not None:
         (WORK / "trending.json").write_text(
             json.dumps(cached, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"TRENDING: cache hit ({len(cached)} titles)")
         return
 
-    # ponytail-noted carve-out (see CLAUDE.md constraint #6 and improvement-plan.md §1
-    # "The one deliberate exception"): trending data is advisory enrichment, not
-    # required content. Unlike a missing image or broken captions, an absent trending
-    # signal doesn't produce broken output — generate_idea.py's topic quality
-    # floor gates quality independently of whether this ran. So each source degrades
-    # loudly-but-non-fatally, and this stage ALWAYS exits 0. This is a narrow, named
-    # exception — not a template for silent fallbacks elsewhere in the pipeline.
-    wiki_items = fetch_wikimedia_trending()
+    # Degraded sources can still inform this job. A future job should retry them.
+    wiki_items, wiki_complete = fetch_wikimedia_trending()
     try:
-        yt_items = fetch_youtube_trending()
+        yt_items, yt_complete = fetch_youtube_trending()
     except Exception as exc:
         # Never let an OAuth error dump its payload to the stage log.
         print(f"TRENDING: YouTube unavailable ({type(exc).__name__})", file=sys.stderr)
-        yt_items = []
+        yt_items, yt_complete = [], False
     trending = wiki_items + yt_items
 
     if not trending:
@@ -219,7 +224,11 @@ def main() -> None:
 
     (WORK / "trending.json").write_text(
         json.dumps(trending, ensure_ascii=False, indent=2), encoding="utf-8")
-    _save_trends(cache_path, trending)
+    if cache_path is not None and trending and wiki_complete and yt_complete:
+        try:
+            _save_trends(cache_path, trending)
+        except OSError as exc:
+            print(f"TRENDING: cache write skipped: {type(exc).__name__}", file=sys.stderr)
     print(f"Trending fetched: {len(wiki_items)} wikimedia, {len(yt_items)} youtube "
           f"({len(trending)} total) -> {WORK}/trending.json")
 

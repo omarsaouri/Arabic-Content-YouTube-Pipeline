@@ -63,7 +63,7 @@ def license_record(info: dict) -> tuple[str, str] | None:
     return name, expected
 
 
-def candidate(page: dict, evidence: dict) -> tuple[str, dict] | None:
+def candidate(page: dict, evidence: dict) -> tuple[str, dict, tuple[str, str] | None] | None:
     info = (page.get("imageinfo") or [{}])[0]
     if info.get("mime") not in ("image/jpeg", "image/png"):
         return None
@@ -105,10 +105,17 @@ def candidate(page: dict, evidence: dict) -> tuple[str, dict] | None:
               "claim": f"Commons describes the image as {description[:430]}"[:500]}
     if any(not value or "\n" in value or "\r" in value for value in source.values()):
         return None
-    return image_url, source
+    sha1, timestamp = info.get("sha1"), info.get("timestamp")
+    revision = None
+    if (isinstance(sha1, str) and re.fullmatch(r"[0-9a-f]{40}", sha1)
+            and isinstance(timestamp, str)
+            and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", timestamp)):
+        revision = (sha1, timestamp)
+    return image_url, source, revision
 
 
-def search(prompt: str, evidence: dict, session: requests.Session) -> list[tuple[str, dict]]:
+def search(prompt: str, evidence: dict, session: requests.Session
+           ) -> list[tuple[str, dict, tuple[str, str] | None]]:
     evidence = visual_query.validate(prompt, evidence)
     query = f"{evidence['subject_en']} {evidence['place_en']}"
     if evidence["event_year"] is not None:
@@ -116,7 +123,8 @@ def search(prompt: str, evidence: dict, session: requests.Session) -> list[tuple
     response = session.get(API, params={"action": "query", "format": "json", "generator": "search",
                                        "gsrsearch": query + " filetype:bitmap",
                                        "gsrnamespace": 6, "gsrlimit": 50, "prop": "imageinfo",
-                                       "iiprop": "url|mime|extmetadata", "iiurlwidth": 1600},
+                                       "iiprop": "url|mime|extmetadata|sha1|timestamp",
+                                       "iiurlwidth": 1600},
                            headers=UA, timeout=25)
     response.raise_for_status()
     pages = response.json().get("query", {}).get("pages", {})
@@ -141,9 +149,13 @@ def _decode_image(payload: bytes) -> Image.Image:
 
 
 def download(url: str, session: requests.Session,
-             cache_dir: Path | None = None) -> Image.Image:
+             cache_dir: Path | None = None, *,
+             revision: tuple[str, str] | None = None) -> Image.Image:
+    if revision is None:
+        cache_dir = None
     key = hashlib.sha256(json.dumps(
-        {"schema": 1, "url": url, "max_bytes": MAX_BYTES}, sort_keys=True).encode()).hexdigest()
+        {"schema": 2, "url": url, "revision": revision, "max_bytes": MAX_BYTES},
+        sort_keys=True).encode()).hexdigest()
     if cache_dir is not None:
         image_path, meta_path = cache_dir / f"{key}.bin", cache_dir / f"{key}.json"
         if (image_path.is_file() and meta_path.is_file()
@@ -227,12 +239,13 @@ def build(job: Path = WORK, session: requests.Session | None = None) -> dict:
             evidence = script["subtopics"][number].get("visual_evidence")
             candidates = search(prompt, evidence, client)
             chosen: list[tuple[str, dict, str, int, int]] = []
-            for image_url, source in candidates:
+            for image_url, source, revision in candidates:
                 if source["url"] in used_urls:
                     continue
                 try:
                     picture = download(
-                        image_url, client, cache_dir=IMAGE_CACHE_DIR if session is None else None)
+                        image_url, client, cache_dir=IMAGE_CACHE_DIR if session is None else None,
+                        revision=revision)
                 except (requests.RequestException, ValueError):
                     continue
                 if not distinct_halves(picture):
