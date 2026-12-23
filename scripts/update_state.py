@@ -1,11 +1,12 @@
 """Stage 8 — record the published topic so tomorrow's idea pass avoids it."""
 import json
-import os
 import pathlib
 import sys
 
-WORK = pathlib.Path("work")
-STATE = pathlib.Path("state/topics_used.json")
+from jobs import require_job
+from studio import metadata, write_atomic
+from topics import STATE, load_history
+from upload_youtube import LEDGER, confirmed, ledger
 
 
 def add_topic(history: dict, topic: str) -> dict:
@@ -16,36 +17,21 @@ def add_topic(history: dict, topic: str) -> dict:
     return history
 
 
-def write_atomic(path: pathlib.Path, payload: dict) -> None:
-    """Write via a temp file + replace, so an interrupted run cannot leave a truncated
-    topics list that the next run would silently read as empty."""
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def load_history() -> dict:
-    if not STATE.exists() or STATE.stat().st_size == 0:
-        return {"topics": []}
-    return json.loads(STATE.read_text(encoding="utf-8"))
-
-
-def main() -> None:
-    idea = json.loads((WORK / "idea.json").read_text(encoding="utf-8"))
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-
+def record(job: pathlib.Path) -> None:
+    entries = ledger()
+    row = confirmed(entries, metadata(job))
     history = load_history()
-    before = len(history.get("topics", []))
-    write_atomic(STATE, add_topic(history, idea["topic"]))
-    after = len(load_history()["topics"])
-    print(f"State updated: {after} topics recorded "
-          f"({'added' if after > before else 'already present'}): {idea['topic'][:70]}")
+    write_atomic(STATE, add_topic(history, row["topic"]))
+    row["stage"] = "recorded"
+    write_atomic(LEDGER, entries)
+    print(f"Private upload recorded. Topics: {len(history['topics'])}")
 
 
 def _self_check() -> None:
     """ponytail: the dedup and the atomic write are the whole point of this file."""
     import tempfile
-    tmp = pathlib.Path(tempfile.mkdtemp()) / "topics_used.json"
+    folder = tempfile.TemporaryDirectory(dir=".")
+    tmp = pathlib.Path(folder.name) / "topics_used.json"
 
     h = add_topic({"topics": []}, "a")
     assert h == {"topics": ["a"]}
@@ -57,6 +43,7 @@ def _self_check() -> None:
     assert not tmp.with_suffix(".json.tmp").exists()       # no leftover temp file
     write_atomic(tmp, add_topic(h, "ج"))                   # overwrite keeps unicode intact
     assert "ج" in json.loads(tmp.read_text(encoding="utf-8"))["topics"]
+    folder.cleanup()
     print("update_state self-check ok")
 
 
@@ -64,4 +51,4 @@ if __name__ == "__main__":
     if "--self-check" in sys.argv:
         _self_check()
     else:
-        main()
+        record(require_job())

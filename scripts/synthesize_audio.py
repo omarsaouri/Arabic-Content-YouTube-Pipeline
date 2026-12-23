@@ -14,7 +14,7 @@ truststore.inject_into_ssl()
 
 import edge_tts  # noqa: E402  (see truststore note above)
 
-WORK = pathlib.Path("work")
+from config import WORK
 AUDIO_DIR = WORK / "audio"
 
 VOICE = "ar-SA-HamedNeural"   # fluent MSA male voice

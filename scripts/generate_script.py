@@ -1,4 +1,4 @@
-"""Stage 2 — write the MSA narration script via the Claude Code CLI."""
+"""Stage 2 — write the MSA narration script via the subscription CLI."""
 import json
 import pathlib
 import random
@@ -7,9 +7,10 @@ import statistics
 import sys
 
 from config import CHANNEL_NAME
-from generate_idea import ask_claude_json  # single choke point for Claude calls
+from models import ask_json
+import visual_query
 
-WORK = pathlib.Path("work")
+from config import WORK
 N_SUBTOPICS = 8
 TITLE_MAX_CHARS = 70
 
@@ -35,15 +36,17 @@ BANNED_PHRASES = (
     "مما لا شك فيه",
 )
 
-# §3 bounded regenerate loop, mirroring ask_claude_json's own bounded-retry philosophy.
-SCRIPT_GEN_ATTEMPTS = 3
+# §3 bounded regenerate loop, mirroring ask_json's own bounded-retry philosophy.
+SCRIPT_GEN_ATTEMPTS = 2
 
 # §4 structural-variety choices, picked fresh per run (no seed — daily cron wants variety).
 REVEAL_SHAPES = ("chronological", "reveal-first")
 
 PROMPT_TMPL = """
 Write a fluent Modern Standard Arabic (الفصحى) narration script for a YouTube
-video.
+video. Name the familiar subject in the title. Explicitly label legends.
+Use landscapes or objects only for sacred figures. Never depict prophets or
+Companions. Never request embedded Arabic text or fake historical photographs.
 
 Country: {country}
 Topic: {topic}
@@ -65,9 +68,11 @@ Return ONLY raw JSON in exactly this shape, no markdown fences:
             the {n} sub-topics without listing them mechanically",
   "subtopics": [
     {{"bubble_title": "2-3 word Arabic label for the on-screen bubble",
-      "image_prompt_en": "short English phrase describing the visual for
-                           image generation/search, e.g. 'flooded street in
-                           Jeddah 2009, aerial photo'",
+      "image_prompt_en": "concrete English archive search phrase containing the exact
+                           subject, named place and event year when known, e.g.
+                           'flood in Jeddah 2009, damaged street photograph'",
+      "visual_evidence": {{"subject_en": "flood", "place_en": "Jeddah",
+                           "event_year": 2009}},
       "narration": "30-45 second narration segment (roughly 90-130 Arabic
                     words), natural spoken register, vivid but factual"}},
     ... exactly {n} of these, one per sub-topic ...
@@ -76,6 +81,17 @@ Return ONLY raw JSON in exactly this shape, no markdown fences:
            one simple, concrete question directly about this video's story subject,
            explicitly inviting the viewer to answer in the comments"
 }}
+
+Replace the example visual_evidence values for every segment. subject_en must
+be a specific event or object, not a generic skyline or sunset. place_en must
+name a real place. event_year is an integer from 1000 through 2099 for a dated
+event, or JSON null when the narrated subject is undated; never quote the year.
+Write image_prompt_en with the exact words '<subject_en> in <place_en>' in that
+order, followed by the year when known. The archive must be able to show that precise subject at that precise place and
+event year. If no suitable archive image exists, choose a different concrete
+subject from the narration; never substitute a generic city view or another
+historical event. The search phrase must contain the exact subject, place and
+year from visual_evidence. A missing place or unclear event must fail validation.
 
 Use natural spoken MSA, no overly literary/written register.
 Keep every bubble_title under 18 characters so it fits under the on-screen bubble.
@@ -142,7 +158,7 @@ def _check_banned_phrases(text: str, label: str) -> None:
             raise ValueError(f"{label} contains banned stock phrase {phrase!r}: {text!r}")
 
 
-def validate_script(script: object) -> dict:
+def validate_script(script: object, *, require_visual_evidence: bool = False) -> dict:
     """Raise clearly here rather than letting malformed data reach the TTS/grid stages."""
     if not isinstance(script, dict):
         raise ValueError(f"expected a JSON object, got {type(script).__name__}")
@@ -159,6 +175,13 @@ def validate_script(script: object) -> dict:
         for key in SUBTOPIC_KEYS:
             if not isinstance(sub, dict) or not str(sub.get(key, "")).strip():
                 raise ValueError(f"subtopic {i} is missing a non-empty '{key}'")
+    has_evidence = any("visual_evidence" in sub for sub in subs)
+    if require_visual_evidence or has_evidence:
+        for i, sub in enumerate(subs):
+            try:
+                visual_query.validate(sub["image_prompt_en"], sub.get("visual_evidence"))
+            except ValueError as exc:
+                raise ValueError(f"subtopic {i} visual evidence: {exc}") from exc
 
     # Over-long titles are rejected by the YouTube API, so catch it before the upload stage.
     if len(script["video_title"]) > TITLE_MAX_CHARS:
@@ -179,7 +202,6 @@ def validate_script(script: object) -> dict:
 def main() -> None:
     idea = json.loads((WORK / "idea.json").read_text(encoding="utf-8"))
 
-    last_error: ValueError | None = None
     for attempt in range(1, SCRIPT_GEN_ATTEMPTS + 1):
         features = choose_structural_features()
         print(f"Structural features (attempt {attempt}/{SCRIPT_GEN_ATTEMPTS}): "
@@ -198,15 +220,15 @@ def main() -> None:
             channel_name=CHANNEL_NAME,
         )
         try:
-            script = validate_script(ask_claude_json(prompt))
+            script = validate_script(ask_json(prompt, record_writer=True),
+                                     require_visual_evidence=True)
             break
-        except ValueError as e:
-            last_error = e
-            print(f"Script attempt {attempt}/{SCRIPT_GEN_ATTEMPTS} rejected: {e}")
+        except ValueError:
+            print(f"Script attempt {attempt}/{SCRIPT_GEN_ATTEMPTS} failed validation")
     else:
         raise ValueError(
-            f"script generation failed validation after {SCRIPT_GEN_ATTEMPTS} attempts: {last_error}"
-        ) from last_error
+            f"script generation failed validation after {SCRIPT_GEN_ATTEMPTS} attempts"
+        ) from None
 
     (WORK / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
     words = sum(len(s["narration"].split()) for s in script["subtopics"])

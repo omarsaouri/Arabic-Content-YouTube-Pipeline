@@ -3,7 +3,7 @@ import pathlib
 import subprocess
 import sys
 
-WORK = pathlib.Path("work")
+from config import WORK
 FONTS_DIR = pathlib.Path("assets/fonts")
 OUT = WORK / "final_video.mp4"
 

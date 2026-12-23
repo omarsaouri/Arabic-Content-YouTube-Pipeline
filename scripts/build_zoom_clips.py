@@ -1,10 +1,14 @@
-"""Stage 5b — one video clip per narration segment: static grid, or ease-in zoom on a bubble."""
+"""Stage 5b — licensed word-timed shots with grid zoom transitions."""
+from __future__ import annotations
 import json
 import pathlib
 import subprocess
 import sys
 
-WORK = pathlib.Path("work")
+from PIL import Image, ImageDraw, features as pil_features
+
+from config import WORK
+import visual_plan
 CLIPS_DIR = WORK / "clips"
 
 FPS = 30
@@ -62,10 +66,24 @@ def _run(args: list[str]) -> None:
         raise RuntimeError(f"ffmpeg failed ({proc.returncode}):\n{proc.stderr[-2000:]}")
 
 
-def build_static_clip(duration: float, key: str) -> pathlib.Path:
+def assert_clip_frames(path: pathlib.Path, expected: int) -> None:
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
+         "-show_entries", "stream=nb_read_frames", "-of", "default=nokey=1:noprint_wrappers=1",
+         str(path)], capture_output=True, text=True, check=True)
+    try:
+        actual = int(result.stdout.strip())
+    except ValueError as exc:
+        raise RuntimeError(f"Could not count frames in {path}") from exc
+    if actual != expected:
+        raise RuntimeError(f"{path}: {actual} frames, expected {expected}")
+
+
+def build_static_clip(duration: float, key: str, frames: int | None = None) -> pathlib.Path:
     out = CLIPS_DIR / f"{key}.mp4"
+    frames = round(duration * FPS) if frames is None else frames
     _run(["ffmpeg", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(WORK / "grid.png"),
-          "-t", f"{duration:.3f}", "-vf", f"scale={CANVAS_W}:{CANVAS_H}", *ENCODE, str(out)])
+          "-frames:v", str(frames), "-vf", f"scale={CANVAS_W}:{CANVAS_H}", *ENCODE, str(out)])
     return out
 
 
@@ -109,28 +127,120 @@ def add_reminder_overlay(clip_path: pathlib.Path, duration: float) -> None:
     tmp.replace(clip_path)
 
 
-def main() -> None:
-    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
-    timeline = json.loads((WORK / "timeline.json").read_text(encoding="utf-8"))
+def card_image(text: str, path: pathlib.Path) -> None:
+    """Cairo + RAQM shape a sourced Arabic text card; no generated lettering."""
+    import build_grid
+    if not pil_features.check("raqm"):
+        raise RuntimeError("Pillow RAQM is needed for correctly shaped Arabic cards")
+    image = Image.new("RGB", (CANVAS_W, CANVAS_H), (18, 18, 24))
+    draw = ImageDraw.Draw(image)
+    font = build_grid.load_font(84)
+    if draw.textlength(text, font=font, direction="rtl") > CANVAS_W - 240:
+        raise ValueError("Arabic card text too wide for canvas")
+    draw.text((CANVAS_W // 2, CANVAS_H // 2), text, font=font, fill=(245, 245, 245),
+              anchor="mm", direction="rtl")
+    image.save(path)
+
+
+def shot_command(shot: dict, job: pathlib.Path, frames: int, output: pathlib.Path,
+                 card: pathlib.Path | None = None,
+                 transition: tuple[str, int, int] | None = None) -> list[str]:
+    """One CFR encoded shot. Frame counts, not rounded seconds, drive concat timing."""
+    if shot["kind"] == "text":
+        assert card is not None
+        source = card
+        vf = f"scale={CANVAS_W}:{CANVAS_H},format=yuv420p"
+    else:
+        source = job / shot["asset"]
+        crop = shot.get("crop")
+        prefix = f"crop={crop[2]}:{crop[3]}:{crop[0]}:{crop[1]}," if crop else ""
+        vf = prefix + (f"scale={CANVAS_W}:{CANVAS_H}:force_original_aspect_ratio=increase,"
+                       f"crop={CANVAS_W}:{CANVAS_H},setsar=1,format=yuv420p")
+    cmd = ["ffmpeg", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(source)]
+    if transition is None:
+        cmd += ["-vf", vf]
+    else:
+        edge, cx, cy = transition
+        if frames <= EASE_FRAMES:
+            raise ValueError("Transition shot too short")
+        if edge == "in":
+            zoom = f"min({MAX_ZOOM},1+({MAX_ZOOM}-1)*on/{EASE_FRAMES})"
+            fade = f"fade=t=out:st=0:d={EASE_FRAMES/FPS:.6f}:alpha=1"
+        elif edge == "out":
+            zoom = (f"max(1,{MAX_ZOOM}-({MAX_ZOOM}-1)*"
+                    f"max(0,on-({frames}-{EASE_FRAMES}))/{EASE_FRAMES})")
+            fade = (f"fade=t=in:st={(frames-EASE_FRAMES)/FPS:.6f}:"
+                    f"d={EASE_FRAMES/FPS:.6f}:alpha=1")
+        else:
+            raise ValueError("Invalid transition edge")
+        x = f"max(0,min({cx}-(iw/zoom/2),iw-iw/zoom))"
+        y = f"max(0,min({cy}-(ih/zoom/2),ih-ih/zoom))"
+        graph = (f"[0:v]{vf}[base];[1:v]"
+                 f"zoompan=z='{zoom}':x='{x}':y='{y}':d={frames}:"
+                 f"s={CANVAS_W}x{CANVAS_H}:fps={FPS},format=rgba,{fade}[grid];"
+                 f"[base][grid]overlay=0:0:shortest=1,format=yuv420p[out]")
+        cmd += ["-loop", "1", "-framerate", str(FPS), "-i", str(job / "grid.png"),
+                "-filter_complex", graph, "-map", "[out]"]
+    return cmd + ["-frames:v", str(frames), "-an", *ENCODE, str(output)]
+
+
+def build_story_clip(entry: dict, shots: list[dict]) -> pathlib.Path:
+    key = entry["key"]
+    origin = round(float(entry["start"]) * FPS)
+    total_frames = round(float(entry["end"]) * FPS) - origin
+    boundaries = [0] + [round(entry["words"][s["word_index"]]["start"] * FPS) - origin
+                        for s in shots[1:]] + [total_frames]
+    if any(b <= a for a, b in zip(boundaries, boundaries[1:])):
+        raise ValueError(f"{key}: shot frame boundaries overlap")
     positions = json.loads((WORK / "bubble_positions.json").read_text(encoding="utf-8"))
+    point = positions[key.removeprefix("sub")]
+    parts = []
+    for i, shot in enumerate(shots):
+        out = CLIPS_DIR / f"{key}_shot{i:02d}.mp4"
+        card = CLIPS_DIR / f"{key}_card{i:02d}.png" if shot["kind"] == "text" else None
+        if card:
+            card_image(shot["text"], card)
+        transition = (("in", point["cx"], point["cy"]) if i == 0 else
+                      ("out", point["cx"], point["cy"]) if i == len(shots) - 1 else None)
+        _run(shot_command(shot, WORK, boundaries[i + 1] - boundaries[i], out, card,
+                          transition))
+        parts.append(out)
+    listing = CLIPS_DIR / f"{key}_parts.txt"
+    listing.write_text("\n".join(f"file '{p.resolve()}'" for p in parts) + "\n", encoding="utf-8")
+    out = CLIPS_DIR / f"{key}.mp4"
+    _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
+          "-c", "copy", str(out)])
+    return out
+
+
+def main() -> None:
+    timeline = json.loads((WORK / "timeline.json").read_text(encoding="utf-8"))
+    record = visual_plan.validate(WORK, timeline)
+    plan = json.loads((WORK / "visual_plan.json").read_text(encoding="utf-8"))
+    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
 
     clip_order = []
     for entry in timeline:
         key, duration = entry["key"], entry["duration"]
+        frames = round(float(entry["end"]) * FPS) - round(float(entry["start"]) * FPS)
+        if frames <= 0:
+            raise ValueError(f"{key}: nonpositive frame duration")
         if key.startswith("sub"):
-            pos = positions[key.removeprefix("sub")]
-            out = build_zoom_clip(duration, key, pos["cx"], pos["cy"])
-            print(f"  {key}: zoom -> ({pos['cx']},{pos['cy']}) for {duration:.2f}s")
+            out = build_story_clip(entry, plan["segments"][key])
+            print(f"  {key}: 10 word-timed visual moments for {duration:.2f}s")
             if key == REMINDER_KEY:
-                add_reminder_overlay(out, duration)
+                add_reminder_overlay(out, frames / FPS)
                 print(f"  {key}: composited subscribe/like reminder overlay")
         else:  # intro / outro stay on the full grid
-            out = build_static_clip(duration, key)
+            out = build_static_clip(duration, key, frames)
             print(f"  {key}: static for {duration:.2f}s")
+        assert_clip_frames(out, frames)
         clip_order.append(str(out.resolve()).replace("\\", "/"))
 
     (WORK / "video_concat.txt").write_text(
         "\n".join(f"file '{p}'" for p in clip_order) + "\n", encoding="utf-8")
+    (WORK / "visual_attribution.json").write_text(
+        json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Built {len(clip_order)} clips")
 
 

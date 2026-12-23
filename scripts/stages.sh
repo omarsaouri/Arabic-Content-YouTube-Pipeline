@@ -1,0 +1,171 @@
+# Internal entry only. The lock descriptor survives the shell and its stages.
+set -Eeuo pipefail
+"$PYTHON" -c 'import sys; sys.path.insert(0, "scripts"); import jobs; jobs.require_job()'
+WORK="jobs/$PIPELINE_JOB"
+LOG="logs/$(date +%F).log"
+# `set -e` aborts before any trailing `if [ $? -ne 0 ]` could run, so failure
+# reporting has to hang off a trap instead.
+CURRENT_STEP="startup"
+sleep_changed=0
+sleep_change_pending=0
+caffeinate_pid=""
+
+warn_power() {
+    printf 'WARN: %s\n' "$1" >> "$LOG"
+    printf 'WARN: %s\n' "$1" >&2
+}
+
+# EXIT is the sole cleanup path. Keep the original failure/signal status, but
+# make a successful run fail if its own power change cannot be restored.
+on_exit() {
+    local status=$?
+    trap - EXIT ERR
+    trap '' HUP INT TERM  # a second signal cannot interrupt restoration
+    # A signal can land after pmset changes the value but before its command
+    # returns. With an off baseline, restore only if a fresh read sees on.
+    if [ "$sleep_change_pending" = 1 ] && [ "$sleep_changed" = 0 ]; then
+        if [[ "$(pmset -g 2>/dev/null || true)" =~ SleepDisabled[[:space:]]+1 ]]; then
+            sleep_changed=1
+        fi
+    fi
+    if [ "$sleep_changed" = 1 ]; then
+        if ! sudo -n pmset -a disablesleep 0 >>"$LOG" 2>&1; then
+            warn_power 'could not restore SleepDisabled to its prior off state; inspect pmset -g on the Mac'
+            if [ "$status" -eq 0 ]; then status=1; fi
+        fi
+    fi
+    if [ -n "$caffeinate_pid" ]; then
+        kill "$caffeinate_pid" 2>/dev/null || true
+        wait "$caffeinate_pid" 2>/dev/null || true
+    fi
+    exit "$status"
+}
+trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# The production lock has already been verified above. A Mac with a readable
+# prior off state may use its existing scoped sudoers rule for this run only.
+# Unknown state or denial stays on caffeinate alone; keep the lid open.
+if command -v caffeinate >/dev/null 2>&1; then
+    caffeinate -i -d -m -s -w $$ &
+    caffeinate_pid=$!
+fi
+sleep_state=""
+if command -v pmset >/dev/null 2>&1; then
+    if power_status="$(pmset -g 2>/dev/null)"; then
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^[[:space:]]*SleepDisabled[[:space:]]+([01])[[:space:]]*$ ]]; then
+                if [ -n "$sleep_state" ]; then sleep_state=unknown; break; fi
+                sleep_state="${BASH_REMATCH[1]}"
+            fi
+        done <<< "$power_status"
+    fi
+fi
+case "$sleep_state" in
+    0)
+        sleep_change_pending=1
+        if command -v sudo >/dev/null 2>&1 && sudo -n pmset -a disablesleep 1 >>"$LOG" 2>&1; then
+            sleep_changed=1
+        else
+            warn_power 'closed-lid protection denied; continue with caffeinate and lid open'
+        fi
+        sleep_change_pending=0 ;;
+    1) printf 'INFO: SleepDisabled was already on; leaving it unchanged\n' >> "$LOG" ;;
+    *) warn_power 'SleepDisabled baseline unknown; continue with caffeinate and lid open' ;;
+esac
+
+on_failure() {
+    local code=$?
+    echo "=== FAILURE in ${CURRENT_STEP} (exit ${code}): $(date) ===" >> "$LOG"
+    exit "$code"
+}
+trap on_failure ERR
+
+# nice/ionice are best-effort: ionice is Linux-only, and neither exists in Git Bash.
+NICE=""
+command -v nice >/dev/null 2>&1 && NICE="nice -n 19"
+command -v ionice >/dev/null 2>&1 && NICE="$NICE ionice -c3"
+
+run_step() {
+    CURRENT_STEP="$1"
+    echo "--- $(date '+%T') START: $1 ---" >> "$LOG"
+    # shellcheck disable=SC2086
+    $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1
+    echo "--- $(date '+%T') DONE: $1 ---" >> "$LOG"
+}
+
+# Advisory-only step: its output enriches a later stage but is never required. It must
+# not abort the run even if the script crashes unexpectedly. fetch_trending.py is already
+# designed to exit 0 on any expected degradation (see its carve-out comment); this
+# wrapper is the orchestration-level belt-and-suspenders so an *unexpected* crash
+# (e.g. an import error) still can't take the pipeline down. Deliberately NOT under the
+# ERR trap: the `|| ...` makes the failure non-fatal and logs it loudly.
+run_step_optional() {
+    CURRENT_STEP="$1"
+    echo "--- $(date '+%T') START (optional): $1 ---" >> "$LOG"
+    # shellcheck disable=SC2086
+    if $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1; then
+        echo "--- $(date '+%T') DONE: $1 ---" >> "$LOG"
+    else
+        echo "--- $(date '+%T') WARN: optional step $1 failed (exit $?), continuing ---" >> "$LOG"
+    fi
+}
+
+run_ffmpeg() {
+    CURRENT_STEP="$1"
+    shift
+    ffmpeg "$@" >> "$LOG" 2>&1
+}
+
+echo "=== Job $PIPELINE_JOB: $(date) ===" >> "$LOG"
+
+if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ]; then
+    # Bounded wait for network after a Power Nap wake — Wi-Fi/DNS can take a few seconds
+    # to settle, and that showed up as the claude CLI returning empty output on the first
+    # call of the day. Doesn't fail the run itself either way; it just gives the network
+    # a head start before the (already-retried) claude calls begin.
+    CURRENT_STEP="network-wait"
+    for i in $(seq 1 10); do
+        curl -fsS --max-time 3 https://api.anthropic.com >/dev/null 2>&1 && break
+        sleep 3
+    done
+
+    run_step_optional fetch_trending.py   # advisory trending signal for idea seeding; never fatal
+    run_step generate_idea.py
+    run_step generate_script.py
+    run_step critique_script.py            # hard quality gate: ScriptQualityError aborts the run
+    run_step synthesize_audio.py
+    run_ffmpeg concat-audio -y -f concat -safe 0 -i "$WORK/audio_concat.txt" -c copy "$WORK/voiceover.mp3"
+    CURRENT_STEP="prepared-inputs"
+    "$PYTHON" scripts/prepared_inputs.py save >> "$LOG" 2>&1
+    if [ "$PREPARE_ONLY" = 1 ]; then
+        echo "=== AWAITING VISUALS: job $PIPELINE_JOB prepared; no render, upload or state update ===" >> "$LOG"
+        echo "AWAITING VISUALS: job $PIPELINE_JOB; supply reviewed assets, then use --continue-visual"
+        exit 0
+    fi
+fi
+if [ "$RESUME" = 0 ]; then
+    CURRENT_STEP="validate-prepared-inputs"
+    "$PYTHON" scripts/prepared_inputs.py validate >> "$LOG" 2>&1
+    run_step build_visual_plan.py
+    run_step build_grid.py
+    run_step build_zoom_clips.py
+    run_ffmpeg concat-video -y -f concat -safe 0 -i "$WORK/video_concat.txt" -c copy "$WORK/video_timeline.mp4"
+    run_step build_captions.py
+    CURRENT_STEP="validate-prepared-inputs-before-render"
+    "$PYTHON" scripts/prepared_inputs.py validate >> "$LOG" 2>&1
+    run_step render_final.py
+fi
+run_step studio.py
+
+if [ "${SKIP_UPLOAD:-0}" = "1" ]; then
+    # Explicit opt-out for test runs, loudly logged — not a silent fallback.
+    echo "=== SKIP_UPLOAD=1: not uploading, not recording the topic as used ===" >> "$LOG"
+else
+    run_step upload_youtube.py
+    run_step update_state.py           # only after a successful publish
+fi
+
+echo "=== SUCCESS: $(date) ===" >> "$LOG"
