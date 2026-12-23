@@ -2,9 +2,16 @@
 set -u
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$PROJECT_DIR/scripts/toolchain.sh" || exit 2
+source "$PROJECT_DIR/scripts/command_path.sh"
 FAILURES=0
 fail() { printf 'FAIL: %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
 pass() { printf 'PASS: %s\n' "$1"; }
+expected_path="$TOOLCHAIN/bin:/usr/bin:/bin:$HOME/.local/bin:$HOME/.nvm/versions/node/v24.24.0/bin:$HOME/.nvm/versions/node/v20.19.3/bin"
+if [ "$PATH" = "$expected_path" ]; then
+    pass "project tools first; Mac subscription CLI locations discoverable without Homebrew"
+else
+    fail "Mac command PATH changed; source scripts/command_path.sh"
+fi
 if [ -d "$PROJECT_DIR/.git" ]; then
     if [ "$SHARED_TOOLCHAIN" != "$PROJECT_DIR/.toolchain" ]; then
         fail "master toolchain escaped project root"

@@ -8,7 +8,8 @@ cd "$PROJECT_DIR"
 # --- Explicit environment (cron/launchd don't source your shell rc files) ---
 source "$PROJECT_DIR/scripts/toolchain.sh"
 caller_toolchain="$TOOLCHAIN"
-export TOOLCHAIN PATH="$TOOLCHAIN/bin:$HOME/.nvm/versions/node/v24.24.0/bin:/usr/bin:/bin"
+export TOOLCHAIN
+source "$PROJECT_DIR/scripts/command_path.sh"
 export PYTHONIOENCODING=utf-8          # Arabic in logs on a cp1252 console
 # An explicit skip or invalid visibility from the caller must never be overridden.
 if [ "${SKIP_UPLOAD+x}" = x ]; then caller_skip="$SKIP_UPLOAD"; fi
@@ -18,7 +19,7 @@ if [ "${PRIVACY_STATUS+x}" = x ]; then caller_privacy="$PRIVACY_STATUS"; fi
 unset OPENAI_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN GEMINI_API_KEY GOOGLE_API_KEY
 TOOLCHAIN="$caller_toolchain"
 source "$PROJECT_DIR/scripts/toolchain.sh"
-export PATH="$TOOLCHAIN/bin:$HOME/.nvm/versions/node/v24.24.0/bin:/usr/bin:/bin"
+source "$PROJECT_DIR/scripts/command_path.sh"
 if [ "${caller_skip+x}" = x ]; then export SKIP_UPLOAD="$caller_skip"; fi
 if [ "${caller_privacy+x}" = x ]; then export PRIVACY_STATUS="$caller_privacy"; fi
 

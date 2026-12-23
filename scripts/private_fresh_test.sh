@@ -4,6 +4,8 @@ set -Eeuo pipefail
 umask 077
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
+source "$PROJECT_DIR/scripts/toolchain.sh"
+source "$PROJECT_DIR/scripts/command_path.sh"
 if [ "$(git branch --show-current)" != master ] || ! git diff --quiet || ! git diff --cached --quiet; then
     echo 'FAIL: private trial requires clean tested master' >&2
     exit 2
@@ -12,10 +14,16 @@ if [ "${PRIVACY_STATUS:-private}" != private ] || [ "${SKIP_UPLOAD:-0}" != 0 ]; 
     echo 'FAIL: private trial requires private visibility and upload enabled' >&2
     exit 2
 fi
-source "$PROJECT_DIR/scripts/toolchain.sh"
-export PATH="$TOOLCHAIN/bin:$HOME/.nvm/versions/node/v24.24.0/bin:/usr/bin:/bin"
 PYTHON="$TOOLCHAIN/bin/python"
 [ -x "$PYTHON" ] || { echo 'FAIL: project Python unavailable' >&2; exit 1; }
+# Both CLIs are needed: the independent script judge excludes its writer.
+# Fail before private_trial_state.py persists a new identity.
+for cli in claude codex; do
+    command -v "$cli" >/dev/null 2>&1 || {
+        echo "FAIL: $cli CLI missing from Mac command PATH; install it in ~/.local/bin or the configured Node bin" >&2
+        exit 1
+    }
+done
 # Persist identity before launch. If interrupted, the next invocation reuses it.
 job="$("$PYTHON" scripts/private_trial_state.py)"
 receipt="$(mktemp state/private-test.XXXXXXXX)"

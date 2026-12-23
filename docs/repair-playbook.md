@@ -16,6 +16,23 @@ marked as examples.
 - Check: `scripts/doctor.sh --offline` reports tool paths under this worktree,
   Python 3.12 and ffmpeg 7.1.
 
+## Mac private launcher misses subscription commands (observed, 23 Dec 2026)
+
+- Symptom: the owner Mac can have subscription CLIs installed, but the private
+  launcher cannot discover them when it starts from a noninteractive shell.
+- Exact defect: both launchers set `PATH` to the project prefix, Node v24.24.0,
+  `/usr/bin` and `/bin`; `~/.local/bin` and Node v20.19.3 were omitted while
+  `models.py` executes `claude` and `codex` by name.
+- Cause: launchd does not source interactive shell configuration, and the
+  hardcoded launcher path covered only one of the known owner CLI locations.
+- Fix: both entry points source `scripts/command_path.sh`, which keeps the
+  project toolchain first and includes both known user CLI directories without
+  Homebrew. The explicit private trial checks both commands before saving its
+  job identity. It does not inspect credentials in the runner.
+- Check: doctor reports the command path contract; launcher fixtures place
+  `claude` and `codex` in separate user directories and prove a missing CLI
+  leaves no trial identity or job call.
+
 ## Python package missing
 
 - Symptom: import fails in a stage or test.

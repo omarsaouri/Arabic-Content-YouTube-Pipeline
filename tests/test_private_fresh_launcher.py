@@ -59,13 +59,19 @@ class PrivateFreshLauncher(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(dir='.')
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        for dirname in ('scripts', 'bin', '.git', '.toolchain/bin', 'state'):
+        for dirname in ('scripts', '.git', '.toolchain/bin', 'state',
+                        '.local/bin', '.nvm/versions/node/v20.19.3/bin'):
             (self.root / dirname).mkdir(parents=True, exist_ok=True)
-        for name in ('private_fresh_test.sh', 'private_trial_state.py', 'toolchain.sh'):
+        for name in ('private_fresh_test.sh', 'private_trial_state.py',
+                     'toolchain.sh', 'command_path.sh'):
             shutil.copy(Path('scripts') / name, self.root / 'scripts' / name)
         (self.root / '.toolchain/bin/python').symlink_to(sys.executable)
-        (self.root / 'bin/git').write_text('#!/bin/sh\ncase "$1" in branch) echo master;; diff) exit 0;; *) exit 2;; esac\n')
-        (self.root / 'bin/git').chmod(0o700)
+        (self.root / '.toolchain/bin/git').write_text('#!/bin/sh\ncase "$1" in branch) echo master;; diff) exit 0;; *) exit 2;; esac\n')
+        (self.root / '.toolchain/bin/git').chmod(0o700)
+        for path in (self.root / '.local/bin/claude',
+                     self.root / '.nvm/versions/node/v20.19.3/bin/codex'):
+            path.write_text('#!/bin/sh\nexit 0\n')
+            path.chmod(0o700)
         launcher = self.root / 'run_pipeline.sh'
         launcher.write_text(MOCK_PIPELINE)
         launcher.chmod(0o700)
@@ -74,7 +80,7 @@ class PrivateFreshLauncher(unittest.TestCase):
         (self.root / 'scripts/export_checks.py').write_text('''from pathlib import Path\nimport os\ndef check_export(job, info):\n    if os.getenv('MOCK_FAIL_CHECK') == '1': raise ValueError('media check failed')\n    count = Path('check-count')\n    count.write_text(str(int(count.read_text()) + 1 if count.exists() else 1))\n''')
 
     def run_trial(self, **extra):
-        env = {**os.environ, 'PATH': str(self.root / 'bin') + ':' + os.environ['PATH'],
+        env = {**os.environ, 'PATH': '/opt/homebrew/bin:/usr/bin:/bin',
                'HOME': str(self.root), **extra}
         return subprocess.run(['/bin/bash', 'scripts/private_fresh_test.sh'], cwd=self.root,
                               env=env, capture_output=True, text=True, timeout=20)
@@ -87,6 +93,28 @@ class PrivateFreshLauncher(unittest.TestCase):
             'PROJECT_DIR="$PWD"; unset TOOLCHAIN; source scripts/toolchain.sh; printf "%s" "$TOOLCHAIN"'],
             cwd=self.root, capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout, str(self.root / '.toolchain'))
+
+    def test_project_tools_precede_owner_cli_locations(self):
+        result = subprocess.run(['/bin/bash', '-c',
+            'PROJECT_DIR="$PWD"; source scripts/toolchain.sh; '
+            'source scripts/command_path.sh; '
+            'printf "%s\n%s\n%s\n" "$PATH" "$(command -v claude)" "$(command -v codex)"'],
+            cwd=self.root, env={**os.environ, 'HOME': str(self.root),
+                                'PATH': '/opt/homebrew/bin:/usr/bin:/bin'},
+            capture_output=True, text=True, check=True)
+        path, claude, codex = result.stdout.splitlines()
+        self.assertTrue(path.startswith(str(self.root / '.toolchain/bin') + ':'))
+        self.assertNotIn('/opt/homebrew', path)
+        self.assertEqual(claude, str(self.root / '.local/bin/claude'))
+        self.assertEqual(codex, str(self.root / '.nvm/versions/node/v20.19.3/bin/codex'))
+
+    def test_missing_cli_fails_before_persisting_identity(self):
+        (self.root / '.nvm/versions/node/v20.19.3/bin/codex').unlink()
+        result = self.run_trial()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('codex CLI missing', result.stderr)
+        self.assertFalse((self.root / 'state/private-test.json').exists())
+        self.assertFalse((self.root / 'calls.json').exists())
 
     def test_success_and_rerun_use_one_job_and_insert(self):
         first = self.run_trial()
