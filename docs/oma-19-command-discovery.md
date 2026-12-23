@@ -12,7 +12,8 @@ Verification in this isolated worktree on 23 December 2026:
 - Fresh `scripts/setup.sh` and a second run passed; `scripts/doctor.sh --offline`
   passed with pinned Python 3.12.16, ffmpeg 7.1.1 and required imports.
 - `PYTHONPATH=scripts .toolchain/bin/python -m unittest discover -s tests -v`
-  with the project toolchain first on `PATH` passed all 88 offline tests.
+  with the project toolchain first on `PATH` passed all 92 offline tests after
+  Chief's sleep decision.
   Fixtures put each CLI in a separate owner directory and prove that a missing
   CLI leaves no persisted trial identity or job call. Rerun, interruption,
   pending insert and duplicate prevention fixtures passed.
@@ -23,15 +24,22 @@ Verification in this isolated worktree on 23 December 2026:
 - Shell syntax and Git whitespace checks passed. No live account, upload,
   scheduler, credentials or public release was used.
 
-Integration hold: this isolated checkout has clean `master` at `db48e89`, whose
+Initial integration hold: this isolated checkout has clean `master` at `db48e89`, whose
 `run_pipeline.sh` uses `sudo -n pmset -a disablesleep 1` and restores it to 0.
 The accepted `d2041ea` descendant moved orchestration into `scripts/stages.sh`
 and removed that closed-lid override; it retains only `caffeinate`. A fast
 forward would therefore preserve the old commit in history but **not** its
 closed-lid sleep behavior. The task requires both history and semantics. The
-branch is ready for review but must not be merged until Chief resolves the
-sleep behavior and it can be tested on the authorized Mac. The separate local
+branch required a Chief decision before integration. The separate local
 master edit described in earlier handoffs is absent from this isolated checkout.
+
+Chief's OMA-21 decision on 23 December authorizes a narrow restoration of the
+existing Mac power behavior in the locked stage shell: read the prior state,
+enable only from off, restore only this run's change once, preserve failure
+status, and never force resleep. Isolated stubs cover the requested paths.
+The source checkout and supervised Mac closed-lid heartbeat remain unverified
+from this sandbox, so neither hardware proof nor source-master integration is
+claimed here.
 
 After tested integration, run exactly this command from a clean project master
 on the owner Mac for the explicit private trial:

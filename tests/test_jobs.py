@@ -1,5 +1,6 @@
 """Run the actual stage shell in a fresh repo with local-only fixture stages."""
 import os
+import signal
 from pathlib import Path
 import shutil
 import subprocess
@@ -65,6 +66,100 @@ if Path(__file__).stem == os.getenv('PAUSE'):
         return subprocess.Popen([sys.executable, 'scripts/jobs.py', *args], cwd=self.root,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 env={"PATH": str(self.root / "bin"), "PRIVACY_STATUS": "private", **env})
+
+    def power_stubs(self, baseline: str = "0") -> None:
+        (self.root / "sleep-state").write_text(baseline + "\n")
+        pmset = self.root / "bin/pmset"
+        pmset.write_text('''#!/bin/bash
+printf 'read\\n' >> power_calls
+if [ "${POWER_UNKNOWN:-0}" = 1 ]; then printf 'no baseline\\n'; exit 0; fi
+IFS= read -r value < sleep-state
+printf 'SleepDisabled %s\\n' "$value"
+''')
+        pmset.chmod(0o700)
+        sudo = self.root / "bin/sudo"
+        sudo.write_text('''#!/bin/bash
+printf 'set%s\\n' "$5" >> power_calls
+if [ "${SUDO_DENY:-0}" = 1 ]; then exit 1; fi
+if [ "$5" = 0 ] && [ "${RESTORE_FAIL:-0}" = 1 ]; then exit 1; fi
+printf '%s\\n' "$5" > sleep-state
+''')
+        sudo.chmod(0o700)
+        caffeinate = self.root / "bin/caffeinate"
+        caffeinate.write_text('''#!/bin/bash
+printf 'caffeinate:start\\n' >> power_calls
+trap 'printf "caffeinate:stop\\n" >> power_calls; exit 0' TERM
+while :; do /bin/sleep .05; done
+''')
+        caffeinate.chmod(0o700)
+
+    def power_calls(self) -> list[str]:
+        return [line for line in (self.root / "power_calls").read_text().splitlines()
+                if not line.startswith("caffeinate:")]
+
+    def test_sleep_baseline_off_restored_once_without_resleep(self) -> None:
+        self.power_stubs("0")
+        with self.launch(SKIP_UPLOAD="1") as run:
+            _, err = run.communicate(timeout=10)
+            self.assertEqual(run.returncode, 0, err)
+        self.assertEqual(self.power_calls(), ["read", "set1", "set0"])
+        self.assertEqual((self.root / "sleep-state").read_text(), "0\n")
+        self.assertIn("caffeinate:stop", (self.root / "power_calls").read_text())
+
+    def test_sleep_baseline_on_or_unknown_is_untouched(self) -> None:
+        for baseline, settings in (("1", {}), ("0", {"POWER_UNKNOWN": "1"})):
+            self.power_stubs(baseline)
+            (self.root / "power_calls").unlink(missing_ok=True)
+            with self.launch(SKIP_UPLOAD="1", **settings) as run:
+                _, err = run.communicate(timeout=10)
+                self.assertEqual(run.returncode, 0, err)
+            self.assertEqual(self.power_calls(), ["read"])
+            self.assertEqual((self.root / "sleep-state").read_text(), baseline + "\n")
+
+    def test_sleep_denial_and_restore_failure(self) -> None:
+        self.power_stubs("0")
+        with self.launch(SKIP_UPLOAD="1", SUDO_DENY="1") as run:
+            _, err = run.communicate(timeout=10)
+            self.assertEqual(run.returncode, 0, err)
+            self.assertIn(b"lid open", err)
+        self.assertEqual(self.power_calls(), ["read", "set1"])
+        self.assertEqual((self.root / "sleep-state").read_text(), "0\n")
+        (self.root / "power_calls").unlink()
+        with self.launch(SKIP_UPLOAD="1", RESTORE_FAIL="1") as run:
+            _, err = run.communicate(timeout=10)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn(b"could not restore", err)
+        self.assertEqual(self.power_calls(), ["read", "set1", "set0"])
+        self.assertEqual((self.root / "sleep-state").read_text(), "1\n")
+
+    def test_sleep_failure_and_term_restore_baseline(self) -> None:
+        self.power_stubs("0")
+        with self.launch(FAIL="critique_script", SKIP_UPLOAD="1") as run:
+            _, err = run.communicate(timeout=10)
+            self.assertEqual(run.returncode, 17, err)
+        self.assertEqual(self.power_calls(), ["read", "set1", "set0"])
+        self.assertEqual((self.root / "sleep-state").read_text(), "0\n")
+        (self.root / "power_calls").unlink()
+        with self.launch(FAIL="critique_script", RESTORE_FAIL="1", SKIP_UPLOAD="1") as run:
+            _, err = run.communicate(timeout=10)
+            self.assertEqual(run.returncode, 17, err)
+            self.assertIn(b"could not restore", err)
+        self.assertEqual(self.power_calls(), ["read", "set1", "set0"])
+        (self.root / "sleep-state").write_text("0\n")
+        (self.root / "power_calls").unlink()
+        with self.launch(PAUSE="generate_script", SKIP_UPLOAD="1") as run:
+            import time
+            for _ in range(200):
+                if any("waiting" in f.read_text() for f in self.root.glob("logs/*")):
+                    break
+                time.sleep(.025)
+            else:
+                self.fail("did not reach paused stage")
+            run.send_signal(signal.SIGTERM)
+            run.communicate(b"continue\n", timeout=10)
+            self.assertEqual(run.returncode, 143)
+        self.assertEqual(self.power_calls(), ["read", "set1", "set0"])
+        self.assertEqual((self.root / "sleep-state").read_text(), "0\n")
 
     def test_failure_and_restart(self) -> None:
         sentinel = self.root / "work" / "keep"

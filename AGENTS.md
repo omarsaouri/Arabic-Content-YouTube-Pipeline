@@ -62,6 +62,11 @@ No public upload before the owner's exact “approved for launch”; do not chan
 historical uploads. A full private run and actual-result review must pass before
 the 02:00 job is restored. Only the Engineer may merge tested work to master
 with Chief authorization. No deployment during 01:30 through nightly completion.
+OMA-19 permits the owner Mac's existing scoped `pmset disablesleep` facility
+inside a locked production run only. Runner agents never invoke sudo or change
+machine settings. The run reads the prior state, restores only its own change,
+and never forces the Mac to sleep on exit. Hardware proof is separate from
+offline fixtures; keep the lid open when that proof is unavailable.
 
 Instructions for Claude Code when working in this repository. Read this fully before writing or running anything.
 

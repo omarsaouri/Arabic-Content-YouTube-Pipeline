@@ -73,6 +73,25 @@ marked as examples.
   machine-wide settings from the runner.
 - Check: observed wake and completed job in scheduler logs.
 
+## Closed-lid protection lost during job isolation (observed, 23 Dec 2026)
+
+- Symptom: the isolated job stage has `caffeinate` but no temporary
+  `SleepDisabled` protection, so a closed Mac lid may suspend it.
+- Exact regression: `db48e89` used `sudo -n pmset -a disablesleep 1` with
+  restoration to 0; `d2041ea` removed both calls while retaining only
+  `caffeinate -i -d -m -s -w $$`.
+- Cause: the launcher refactor moved stages into `scripts/stages.sh` without
+  carrying over the existing scoped Mac power behavior.
+- Fix: after the single-run lock, read the prior value; enable only from off
+  using the existing noninteractive Mac facility; on EXIT restore only a
+  change made by this run. Log restoration failures and preserve the stage
+  failure status. Unknown state or denial continues on caffeinate with lid open.
+  No agent runs sudo in the runner and no path calls `pmset sleepnow`.
+- Check: doctor parses the stage shell and rejects forced sleep. Isolated
+  stubs cover baseline on/off/unknown, denial, normal completion, stage
+  failure, restore failure and TERM with exact power-call counts. An owner Mac
+  heartbeat is still required to prove closed-lid behavior on hardware.
+
 ## Work paused by budget
 
 - Symptom: work stops despite remaining monthly allowance.

@@ -3,14 +3,78 @@ set -Eeuo pipefail
 "$PYTHON" -c 'import sys; sys.path.insert(0, "scripts"); import jobs; jobs.require_job()'
 WORK="jobs/$PIPELINE_JOB"
 LOG="logs/$(date +%F).log"
-# Tie the assertion to the shell. Never change machine-wide power settings.
-if command -v caffeinate >/dev/null 2>&1; then
-    caffeinate -i -d -m -s -w $$ &
-fi
-
 # `set -e` aborts before any trailing `if [ $? -ne 0 ]` could run, so failure
 # reporting has to hang off a trap instead.
 CURRENT_STEP="startup"
+sleep_changed=0
+sleep_change_pending=0
+caffeinate_pid=""
+
+warn_power() {
+    printf 'WARN: %s\n' "$1" >> "$LOG"
+    printf 'WARN: %s\n' "$1" >&2
+}
+
+# EXIT is the sole cleanup path. Keep the original failure/signal status, but
+# make a successful run fail if its own power change cannot be restored.
+on_exit() {
+    local status=$?
+    trap - EXIT ERR
+    trap '' HUP INT TERM  # a second signal cannot interrupt restoration
+    # A signal can land after pmset changes the value but before its command
+    # returns. With an off baseline, restore only if a fresh read sees on.
+    if [ "$sleep_change_pending" = 1 ] && [ "$sleep_changed" = 0 ]; then
+        if [[ "$(pmset -g 2>/dev/null || true)" =~ SleepDisabled[[:space:]]+1 ]]; then
+            sleep_changed=1
+        fi
+    fi
+    if [ "$sleep_changed" = 1 ]; then
+        if ! sudo -n pmset -a disablesleep 0 >>"$LOG" 2>&1; then
+            warn_power 'could not restore SleepDisabled to its prior off state; inspect pmset -g on the Mac'
+            if [ "$status" -eq 0 ]; then status=1; fi
+        fi
+    fi
+    if [ -n "$caffeinate_pid" ]; then
+        kill "$caffeinate_pid" 2>/dev/null || true
+        wait "$caffeinate_pid" 2>/dev/null || true
+    fi
+    exit "$status"
+}
+trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# The production lock has already been verified above. A Mac with a readable
+# prior off state may use its existing scoped sudoers rule for this run only.
+# Unknown state or denial stays on caffeinate alone; keep the lid open.
+if command -v caffeinate >/dev/null 2>&1; then
+    caffeinate -i -d -m -s -w $$ &
+    caffeinate_pid=$!
+fi
+sleep_state=""
+if command -v pmset >/dev/null 2>&1; then
+    if power_status="$(pmset -g 2>/dev/null)"; then
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^[[:space:]]*SleepDisabled[[:space:]]+([01])[[:space:]]*$ ]]; then
+                if [ -n "$sleep_state" ]; then sleep_state=unknown; break; fi
+                sleep_state="${BASH_REMATCH[1]}"
+            fi
+        done <<< "$power_status"
+    fi
+fi
+case "$sleep_state" in
+    0)
+        sleep_change_pending=1
+        if command -v sudo >/dev/null 2>&1 && sudo -n pmset -a disablesleep 1 >>"$LOG" 2>&1; then
+            sleep_changed=1
+        else
+            warn_power 'closed-lid protection denied; continue with caffeinate and lid open'
+        fi
+        sleep_change_pending=0 ;;
+    1) printf 'INFO: SleepDisabled was already on; leaving it unchanged\n' >> "$LOG" ;;
+    *) warn_power 'SleepDisabled baseline unknown; continue with caffeinate and lid open' ;;
+esac
 
 on_failure() {
     local code=$?

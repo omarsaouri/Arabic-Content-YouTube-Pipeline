@@ -12,6 +12,11 @@ if [ "$PATH" = "$expected_path" ]; then
 else
     fail "Mac command PATH changed; source scripts/command_path.sh"
 fi
+if bash -n "$PROJECT_DIR/scripts/stages.sh" && ! grep -Eq 'pmset[[:space:]]+sleepnow|resleep\(' "$PROJECT_DIR/scripts/stages.sh"; then
+    pass "stage power cleanup parses and never forces sleep"
+else
+    fail "stage power cleanup invalid or forced sleep found; inspect scripts/stages.sh"
+fi
 if [ -d "$PROJECT_DIR/.git" ]; then
     if [ "$SHARED_TOOLCHAIN" != "$PROJECT_DIR/.toolchain" ]; then
         fail "master toolchain escaped project root"
