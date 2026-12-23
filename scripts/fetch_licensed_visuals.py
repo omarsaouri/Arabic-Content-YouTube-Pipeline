@@ -6,6 +6,7 @@ No partial plan is published if any segment lacks four suitable source images.
 from __future__ import annotations
 
 import html
+import hashlib
 import io
 import json
 import os
@@ -25,6 +26,7 @@ import visual_query
 API = "https://commons.wikimedia.org/w/api.php"
 UA = {"User-Agent": "ArabicContentPipeline/1.0 (licensed private documentary; contact: Commons file discussion)"}
 MAX_BYTES = 12_000_000
+IMAGE_CACHE_DIR = Path(".cache/pipeline/commons-images")
 GENERIC = visual_query.GENERIC_PLACE | {"the", "of"}
 UNSAFE = {"prophet", "muhammad", "mohammed", "companion", "sahaba", "ai-generated",
           "midjourney", "stable diffusion", "illustration", "cartoon", "painting", "drawing"}
@@ -121,20 +123,58 @@ def search(prompt: str, evidence: dict, session: requests.Session) -> list[tuple
     return found
 
 
-def download(url: str, session: requests.Session) -> Image.Image:
-    response = session.get(url, headers=UA, timeout=35)
-    response.raise_for_status()
-    if len(response.content) > MAX_BYTES:
+def _decode_image(payload: bytes) -> Image.Image:
+    if len(payload) > MAX_BYTES:
         raise ValueError("Archive image exceeds size limit")
     try:
-        with Image.open(io.BytesIO(response.content)) as image:
+        with Image.open(io.BytesIO(payload)) as image:
             image.verify()
-        with Image.open(io.BytesIO(response.content)) as image:
+        with Image.open(io.BytesIO(payload)) as image:
             rgb = image.convert("RGB")
     except (UnidentifiedImageError, OSError) as exc:
         raise ValueError("Archive image is not decodable") from exc
     if rgb.width < 1280 or rgb.height < 720:
         raise ValueError("Archive image too small for distinct detail shots")
+    return rgb
+
+
+def download(url: str, session: requests.Session,
+             cache_dir: Path | None = None) -> Image.Image:
+    key = hashlib.sha256(json.dumps(
+        {"schema": 1, "url": url, "max_bytes": MAX_BYTES}, sort_keys=True).encode()).hexdigest()
+    if cache_dir is not None:
+        image_path, meta_path = cache_dir / f"{key}.bin", cache_dir / f"{key}.json"
+        if image_path.is_file() and meta_path.is_file():
+            try:
+                payload = image_path.read_bytes()
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if (meta["key"] != key or
+                        hashlib.sha256(payload).hexdigest() != meta["sha256"]):
+                    raise ValueError("cache checksum mismatch")
+                return _decode_image(payload)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(f"Commons image cache rejected: {type(exc).__name__}")
+    response = session.get(url, headers=UA, timeout=35)
+    response.raise_for_status()
+    rgb = _decode_image(response.content)
+    if cache_dir is not None:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=cache_dir, suffix=".bin", delete=False) as temporary:
+            temp_image = Path(temporary.name)
+            temporary.write(response.content)
+        try:
+            os.replace(temp_image, image_path)
+        finally:
+            temp_image.unlink(missing_ok=True)
+        metadata = {"key": key, "sha256": hashlib.sha256(response.content).hexdigest()}
+        with tempfile.NamedTemporaryFile(dir=cache_dir, suffix=".json", mode="w",
+                                         encoding="utf-8", delete=False) as temporary:
+            temp_meta = Path(temporary.name)
+            json.dump(metadata, temporary)
+        try:
+            os.replace(temp_meta, meta_path)
+        finally:
+            temp_meta.unlink(missing_ok=True)
     return rgb
 
 
@@ -188,7 +228,8 @@ def build(job: Path = WORK, session: requests.Session | None = None) -> dict:
                 if source["url"] in used_urls:
                     continue
                 try:
-                    picture = download(image_url, client)
+                    picture = download(
+                        image_url, client, cache_dir=IMAGE_CACHE_DIR if session is None else None)
                 except (requests.RequestException, ValueError):
                     continue
                 if not distinct_halves(picture):

@@ -1,0 +1,50 @@
+"""Commons image reuse keeps integrity checks and avoids repeat downloads."""
+import io
+import pathlib
+import tempfile
+import unittest
+
+from PIL import Image
+
+import fetch_licensed_visuals
+
+
+class FakeResponse:
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    def raise_for_status(self) -> None:
+        pass
+
+
+class FakeSession:
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+        self.calls = 0
+
+    def get(self, *args: object, **kwargs: object) -> FakeResponse:
+        self.calls += 1
+        return FakeResponse(self.content)
+
+
+class CommonsImageCacheTest(unittest.TestCase):
+    def test_reuse_and_tamper_refetch(self) -> None:
+        buffer = io.BytesIO()
+        Image.new("RGB", (1280, 720), "blue").save(buffer, "PNG")
+        session = FakeSession(buffer.getvalue())
+        with tempfile.TemporaryDirectory() as folder:
+            cache = pathlib.Path(folder)
+            url = "https://upload.wikimedia.org/example.png"
+            self.assertEqual(fetch_licensed_visuals.download(url, session, cache).size,
+                             (1280, 720))
+            self.assertEqual(fetch_licensed_visuals.download(url, session, cache).size,
+                             (1280, 720))
+            self.assertEqual(session.calls, 1)
+            next(cache.glob("*.bin")).write_bytes(b"damaged")
+            self.assertEqual(fetch_licensed_visuals.download(url, session, cache).size,
+                             (1280, 720))
+            self.assertEqual(session.calls, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

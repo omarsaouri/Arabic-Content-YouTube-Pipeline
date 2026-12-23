@@ -1,9 +1,13 @@
 """Stage 3 — edge-tts voiceover per segment, plus absolute word timestamps."""
 import asyncio
+import hashlib
+import importlib.metadata
 import json
+import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 
 import truststore
 
@@ -16,6 +20,7 @@ import edge_tts  # noqa: E402  (see truststore note above)
 
 from config import WORK
 AUDIO_DIR = WORK / "audio"
+CACHE_DIR = pathlib.Path(".cache/pipeline/voice")
 
 VOICE = "ar-SA-HamedNeural"   # fluent MSA male voice
 # Alternative: "ar-SA-ZariyahNeural" (female MSA)
@@ -25,6 +30,66 @@ RATE = "+0%"
 BOUNDARY = "WordBoundary"
 TTS_ATTEMPTS = 3             # bounded — edge-tts wraps an unofficial endpoint
 TTS_BACKOFF = 3              # seconds, multiplied by attempt number
+
+
+def voice_cache_key(text: str) -> str:
+    """The voice and installed engine version are part of the exact input."""
+    inputs = {
+        "schema": 1, "text": text, "voice": VOICE, "rate": RATE,
+        "boundary": BOUNDARY, "edge_tts": importlib.metadata.version("edge-tts"),
+    }
+    return hashlib.sha256(json.dumps(inputs, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def cached_segment(text: str, out_path: pathlib.Path) -> list[dict] | None:
+    key = voice_cache_key(text)
+    meta_path, audio_path = CACHE_DIR / f"{key}.json", CACHE_DIR / f"{key}.mp3"
+    if not meta_path.is_file() or not audio_path.is_file():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        payload = audio_path.read_bytes()
+        words = meta["words"]
+        if (meta["key"] != key or not payload
+                or hashlib.sha256(payload).hexdigest() != meta["audio_sha256"]
+                or not isinstance(words, list) or not words):
+            raise ValueError("voice cache integrity mismatch")
+        previous = -1.0
+        for word in words:
+            if (not isinstance(word["text"], str)
+                    or not 0 <= word["start"] <= word["end"]
+                    or word["start"] < previous):
+                raise ValueError("voice cache word timing invalid")
+            previous = word["start"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"  voice cache rejected for {out_path.name}: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return None
+    out_path.write_bytes(payload)
+    return words
+
+
+def save_segment_cache(text: str, audio_path: pathlib.Path, words: list[dict]) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    key = voice_cache_key(text)
+    payload = audio_path.read_bytes()
+    meta = {"key": key, "audio_sha256": hashlib.sha256(payload).hexdigest(), "words": words}
+    # The metadata is the completion marker. Interrupted writes remain cache misses.
+    with tempfile.NamedTemporaryFile(dir=CACHE_DIR, suffix=".mp3", delete=False) as temporary:
+        temp_audio = pathlib.Path(temporary.name)
+        temporary.write(payload)
+    try:
+        os.replace(temp_audio, CACHE_DIR / f"{key}.mp3")
+    finally:
+        temp_audio.unlink(missing_ok=True)
+    with tempfile.NamedTemporaryFile(dir=CACHE_DIR, suffix=".json", mode="w",
+                                     encoding="utf-8", delete=False) as temporary:
+        temp_meta = pathlib.Path(temporary.name)
+        json.dump(meta, temporary, ensure_ascii=False)
+    try:
+        os.replace(temp_meta, CACHE_DIR / f"{key}.json")
+    finally:
+        temp_meta.unlink(missing_ok=True)
 
 
 def probe_duration(path: pathlib.Path) -> float:
@@ -106,8 +171,15 @@ async def main() -> None:
 
     for seg in segments_from(script):
         mp3_path = AUDIO_DIR / f"{seg['key']}.mp3"
-        words = await synth_segment(seg["text"], mp3_path)
+        words = cached_segment(seg["text"], mp3_path)
+        cache_hit = words is not None
+        if words is None:
+            words = await synth_segment(seg["text"], mp3_path)
+        else:
+            print(f"  {seg['key']}: voice cache hit")
         duration = probe_duration(mp3_path)
+        if not cache_hit:
+            save_segment_cache(seg["text"], mp3_path, words)
 
         timeline.append({
             "key": seg["key"],

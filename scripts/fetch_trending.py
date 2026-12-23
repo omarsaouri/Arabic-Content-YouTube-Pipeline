@@ -6,9 +6,12 @@ generate_idea.py's prompt as inspiration; the topic floor still gates quality
 independently of whether this data is available.
 """
 import datetime
+import hashlib
 import json
+import os
 import pathlib
 import sys
+import tempfile
 import time
 
 import requests
@@ -20,6 +23,47 @@ truststore.inject_into_ssl()
 
 from config import WORK
 TOKEN_PATH = pathlib.Path("secrets/youtube_token.json")
+CACHE_DIR = pathlib.Path(".cache/pipeline/trends")
+TREND_TTL_SECONDS = 24 * 60 * 60
+
+
+def _trend_cache_path() -> pathlib.Path:
+    inputs = {
+        "schema": 1,
+        "date": (datetime.date.today() - datetime.timedelta(days=1)).isoformat(),
+        "regions": YT_REGIONS,
+        "youtube_available": TOKEN_PATH.is_file(),
+        "source_version": hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),
+    }
+    key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    return CACHE_DIR / f"{key}.json"
+
+
+def _cached_trends(path: pathlib.Path) -> list[dict] | None:
+    if not path.is_file() or time.time() - path.stat().st_mtime >= TREND_TTL_SECONDS:
+        return None
+    try:
+        items = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(items, list) or any(
+                not isinstance(item, dict) or not isinstance(item.get("title"), str)
+                for item in items):
+            raise ValueError("invalid trend cache")
+        return items
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"TRENDING: cache rejected: {type(exc).__name__}", file=sys.stderr)
+        return None
+
+
+def _save_trends(path: pathlib.Path, items: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".json", mode="w",
+                                     encoding="utf-8", delete=False) as temporary:
+        temp_path = pathlib.Path(temporary.name)
+        json.dump(items, temporary, ensure_ascii=False, indent=2)
+    try:
+        os.replace(temp_path, path)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 ATTEMPTS = 3          # bounded retries, per source — never a while-true loop
 BACKOFF = 3            # seconds, multiplied by attempt number
@@ -145,6 +189,13 @@ def fetch_youtube_trending() -> list[dict]:
 
 def main() -> None:
     WORK.mkdir(exist_ok=True)
+    cache_path = _trend_cache_path()
+    cached = _cached_trends(cache_path)
+    if cached is not None:
+        (WORK / "trending.json").write_text(
+            json.dumps(cached, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"TRENDING: cache hit ({len(cached)} titles)")
+        return
 
     # ponytail-noted carve-out (see CLAUDE.md constraint #6 and improvement-plan.md §1
     # "The one deliberate exception"): trending data is advisory enrichment, not
@@ -168,6 +219,7 @@ def main() -> None:
 
     (WORK / "trending.json").write_text(
         json.dumps(trending, ensure_ascii=False, indent=2), encoding="utf-8")
+    _save_trends(cache_path, trending)
     print(f"Trending fetched: {len(wiki_items)} wikimedia, {len(yt_items)} youtube "
           f"({len(trending)} total) -> {WORK}/trending.json")
 
