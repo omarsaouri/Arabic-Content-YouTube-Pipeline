@@ -1,7 +1,9 @@
 """Commons image reuse keeps integrity checks and avoids repeat downloads."""
 import io
+import os
 import pathlib
 import tempfile
+import time
 import unittest
 
 from PIL import Image
@@ -44,6 +46,12 @@ class CommonsImageCacheTest(unittest.TestCase):
             self.assertEqual(fetch_licensed_visuals.download(url, session, cache).size,
                              (1280, 720))
             self.assertEqual(session.calls, 2)
+            old = time.time() - fetch_licensed_visuals.IMAGE_CACHE_TTL_SECONDS - 1
+            metadata = next(cache.glob("*.json"))
+            os.utime(metadata, (old, old))
+            self.assertEqual(fetch_licensed_visuals.download(url, session, cache).size,
+                             (1280, 720))
+            self.assertEqual(session.calls, 3)
 
 
 if __name__ == "__main__":

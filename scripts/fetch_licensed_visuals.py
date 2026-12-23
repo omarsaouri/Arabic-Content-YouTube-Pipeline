@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import time
 from urllib.parse import urlparse
 
 from PIL import Image, ImageChops, ImageStat, UnidentifiedImageError
@@ -27,6 +28,7 @@ API = "https://commons.wikimedia.org/w/api.php"
 UA = {"User-Agent": "ArabicContentPipeline/1.0 (licensed private documentary; contact: Commons file discussion)"}
 MAX_BYTES = 12_000_000
 IMAGE_CACHE_DIR = Path(".cache/pipeline/commons-images")
+IMAGE_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60
 GENERIC = visual_query.GENERIC_PLACE | {"the", "of"}
 UNSAFE = {"prophet", "muhammad", "mohammed", "companion", "sahaba", "ai-generated",
           "midjourney", "stable diffusion", "illustration", "cartoon", "painting", "drawing"}
@@ -144,7 +146,8 @@ def download(url: str, session: requests.Session,
         {"schema": 1, "url": url, "max_bytes": MAX_BYTES}, sort_keys=True).encode()).hexdigest()
     if cache_dir is not None:
         image_path, meta_path = cache_dir / f"{key}.bin", cache_dir / f"{key}.json"
-        if image_path.is_file() and meta_path.is_file():
+        if (image_path.is_file() and meta_path.is_file()
+                and time.time() - meta_path.stat().st_mtime < IMAGE_CACHE_TTL_SECONDS):
             try:
                 payload = image_path.read_bytes()
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
