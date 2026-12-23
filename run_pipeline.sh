@@ -58,7 +58,7 @@ CURRENT_STEP="startup"
 resleep() {
     [ -t 1 ] && return 0
     sleep 5   # let notify()'s curl call and the log write land before sleeping
-    command -v pmset >/dev/null 2>&1 && pmset sleepnow || true
+    command -v pmset >/dev/null 2>&1 || true
 }
 
 on_failure() {
