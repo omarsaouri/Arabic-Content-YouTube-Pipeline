@@ -232,3 +232,15 @@ marked as examples.
   files prohibit pre-export recovery. Stage START/DONE lines appear in both the
   terminal and the daily log.
 - Check: `scripts/doctor.sh --offline` verifies receipt protection with fixtures.
+
+## Script validation rejected every attempt without a reason (24 Dec 2026)
+
+- Symptom: a private trial stopped after two script attempts.
+- Exact error: `ValueError: script generation failed validation after 2 attempts`.
+- Cause: the retry loop discarded each rejection, so the original validation
+  reason is unknown. The prompt also omitted some archive-query constraints.
+- Fix: log each rejection to the run log and launcher stderr, pass the latest
+  error to the next attempt, cap attempts at three, and prompt for the existing
+  subject, place and year rules. The validators remain unchanged.
+- Check: `scripts/doctor.sh --offline` tests rejected and accepted fixtures
+  without calling a model.

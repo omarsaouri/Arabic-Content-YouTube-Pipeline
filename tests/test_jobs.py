@@ -47,6 +47,8 @@ if Path(__file__).stem == os.getenv('FAIL'):
 if Path(__file__).stem == 'studio':
     (WORK / 'studio').mkdir(exist_ok=True)
 name = Path(__file__).stem
+if name == 'generate_script':
+    print('script diagnostic fixture', file=sys.stderr)
 if name == 'critique_script' and name != os.getenv('FAIL'):
     import hashlib, json
     hashes = {key + '_sha256': hashlib.sha256((WORK / (key + '.json')).read_bytes()).hexdigest()
@@ -180,7 +182,8 @@ while :; do /bin/sleep .05; done
         log = next(self.root.glob("logs/*")).read_bytes()
         self.assertEqual(result.returncode, 0, log)
         self.assertIn(b"AWAITING VISUALS", result.stdout)
-        for message in (b"START: generate_idea.py", b"DONE: generate_idea.py"):
+        for message in (b"START: generate_idea.py", b"DONE: generate_idea.py",
+                        b"script diagnostic fixture"):
             self.assertEqual(result.stderr.count(message), 1)
             self.assertEqual(log.count(message), 1)
 

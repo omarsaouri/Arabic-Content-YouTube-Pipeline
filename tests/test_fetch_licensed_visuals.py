@@ -1,4 +1,6 @@
 """Commons transport is mocked; image decoding, hashes and plan validation are real."""
+from contextlib import redirect_stderr
+from copy import deepcopy
 import io
 import json
 from pathlib import Path
@@ -10,6 +12,7 @@ from unittest.mock import patch
 from PIL import Image
 
 import fetch_licensed_visuals as visuals
+import generate_script
 import studio
 from build_zoom_clips import shot_command
 from critique_script import AXES
@@ -255,13 +258,60 @@ class LicensedVisuals(unittest.TestCase):
         self.assertEqual(json.loads((self.job / "studio" / "visual_attribution.json").read_text()),
                          plan)
 
-    def test_ambiguous_prompts_and_fresh_script_validation_hold(self):
+    def prompt_compliant_script(self):
         narration = "هذا خبر قصير. لكن ما حدث بعده غيّر كل شيء بشكل جذري ومفاجئ للجميع. لماذا؟"
-        good = {"video_title": "عنوان", "description": "وصف", "intro": narration,
+        script = {"video_title": "عنوان", "description": "وصف", "intro": narration,
                 "outro": narration, "subtopics": [{"bubble_title": "خبر",
-                  "image_prompt_en": "earthquake in Lisbon 1755 archive photograph",
+                  "image_prompt_en": "earthquake in Lisbon 1755",
                   "visual_evidence": {"subject_en": "earthquake", "place_en": "Lisbon",
                                       "event_year": 1755}, "narration": narration} for _ in range(8)]}
+        script["subtopics"][1].update(
+            image_prompt_en="papyrus in Wadi El Jarf",
+            visual_evidence={"subject_en": "papyrus", "place_en": "Wadi El Jarf",
+                             "event_year": None},
+        )
+        return script
+
+    def test_script_retry_reports_exact_error_and_reuses_it_in_next_prompt(self):
+        good = self.prompt_compliant_script()
+        missing = deepcopy(good)
+        del missing["subtopics"][0]["visual_evidence"]
+        wrong_year = deepcopy(good)
+        wrong_year["subtopics"][0]["image_prompt_en"] = "earthquake in Lisbon 1531"
+        (self.job / "idea.json").write_text(json.dumps({"country": "Egypt", "topic": "Diary of Merer"}))
+        output = self.job / "script.json"
+        errors = []
+        for bad in (missing, wrong_year):
+            with self.assertRaises(ValueError) as rejection:
+                validate_script(bad, require_visual_evidence=True)
+            errors.append(str(rejection.exception))
+
+        with patch.object(generate_script, "WORK", self.job):
+            for last_candidate in (wrong_year, good):
+                output.unlink(missing_ok=True)
+                stderr = io.StringIO()
+                with (patch.object(generate_script, "ask_json",
+                                   side_effect=[missing, wrong_year, last_candidate]) as model,
+                      redirect_stderr(stderr)):
+                    if last_candidate is good:
+                        generate_script.main()
+                        self.assertEqual(json.loads(output.read_text()), good)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "after 3 attempts"):
+                            generate_script.main()
+                        self.assertFalse(output.exists())
+                        self.assertIn(f"Script attempt 3/3 failed validation: {errors[1]}",
+                                      stderr.getvalue())
+                self.assertEqual(model.call_count, 3)
+                for index, error in enumerate(errors, start=1):
+                    self.assertIn(f"Script attempt {index}/3 failed validation: {error}",
+                                  stderr.getvalue())
+                    self.assertIn(error, model.call_args_list[index].args[0])
+                self.assertNotIn(errors[0], model.call_args_list[2].args[0])
+
+    def test_ambiguous_prompts_and_fresh_script_validation_hold(self):
+        good = self.prompt_compliant_script()
+        narration = good["intro"]
         self.assertEqual(len(validate_script(good, require_visual_evidence=True)["subtopics"]), 8)
         with self.assertRaisesRegex(ValueError, "visual evidence"):
             validate_script({**good, "subtopics": [{"bubble_title": "خبر",

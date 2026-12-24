@@ -38,7 +38,7 @@ BANNED_PHRASES = (
 )
 
 # §3 bounded regenerate loop, mirroring ask_json's own bounded-retry philosophy.
-SCRIPT_GEN_ATTEMPTS = 2
+SCRIPT_GEN_ATTEMPTS = 3
 
 # §4 structural-variety choices, picked fresh per run (no seed — daily cron wants variety).
 REVEAL_SHAPES = ("chronological", "reveal-first")
@@ -69,9 +69,7 @@ Return ONLY raw JSON in exactly this shape, no markdown fences:
             the {n} sub-topics without listing them mechanically",
   "subtopics": [
     {{"bubble_title": "2-3 word Arabic label for the on-screen bubble",
-      "image_prompt_en": "concrete English archive search phrase containing the exact
-                           subject, named place and event year when known, e.g.
-                           'flood in Jeddah 2009, damaged street photograph'",
+      "image_prompt_en": "flood in Jeddah 2009",
       "visual_evidence": {{"subject_en": "flood", "place_en": "Jeddah",
                            "event_year": 2009}},
       "narration": "30-45 second narration segment (roughly 90-130 Arabic
@@ -83,16 +81,28 @@ Return ONLY raw JSON in exactly this shape, no markdown fences:
            explicitly inviting the viewer to answer in the comments"
 }}
 
-Replace the example visual_evidence values for every segment. subject_en must
-be a specific event or object, not a generic skyline or sunset. place_en must
-name a real place. event_year is an integer from 1000 through 2099 for a dated
-event, or JSON null when the narrated subject is undated; never quote the year.
-Write image_prompt_en with the exact words '<subject_en> in <place_en>' in that
-order, followed by the year when known. The archive must be able to show that precise subject at that precise place and
+Replace the example values for every subtopic. Use exactly three visual_evidence
+keys: subject_en, place_en and event_year.
+- subject_en names a specific event or object in one to three words. Each word
+  starts with an English letter and uses only English letters, apostrophes or
+  hyphens. Do not use any of these generic words: {generic_subjects}.
+- place_en names a real location in one to three words. Each word starts with
+  an uppercase English letter. The remaining characters may be English or
+  accented Latin letters, apostrophes or hyphens. Do not use any of these
+  generic words: {generic_places}.
+- Use single spaces between words in both fields.
+- Write image_prompt_en as the exact phrase '<subject_en> in <place_en>' plus
+  a space and the event year if specified. Keep it 8 to 180 characters.
+  Add no words after the place or year, and include no other 3- or 4-digit numbers.
+- For a dated event from 1000 through 2099, use its unquoted integer year in
+  event_year and repeat it exactly in image_prompt_en. For an undated subject,
+  use JSON null and omit the year from the query. If the event predates 1000,
+  choose an accurately described undated object or location detail from the
+  narration and keep the historical date in the narration.
+The archive must be able to show that precise subject at that precise place and
 event year. If no suitable archive image exists, choose a different concrete
-subject from the narration; never substitute a generic city view or another
-historical event. The search phrase must contain the exact subject, place and
-year from visual_evidence. A missing place or unclear event must fail validation.
+subject from the narration. Never substitute a generic city view or another
+historical event.
 
 Use natural spoken MSA, no overly literary/written register.
 Keep every bubble_title under 18 characters so it fits under the on-screen bubble.
@@ -203,6 +213,7 @@ def validate_script(script: object, *, require_visual_evidence: bool = False) ->
 def main() -> None:
     idea = json.loads((WORK / "idea.json").read_text(encoding="utf-8"))
 
+    previous_error = None
     for attempt in range(1, SCRIPT_GEN_ATTEMPTS + 1):
         features = choose_structural_features()
         print(f"Structural features (attempt {attempt}/{SCRIPT_GEN_ATTEMPTS}): "
@@ -219,13 +230,23 @@ def main() -> None:
             twist_index=features["twist_index"],
             structure_instruction=structure_instruction,
             channel_name=CHANNEL_NAME,
+            generic_subjects=", ".join(sorted(visual_query.GENERIC_SUBJECT)),
+            generic_places=", ".join(sorted(visual_query.GENERIC_PLACE)),
         )
+        if previous_error is not None:
+            prompt += (
+                "\nThe previous script was rejected for the following validation error. "
+                "Correct that issue and return a complete script that follows all the rules.\n"
+                f"Validation error: {previous_error}\n"
+            )
+        candidate = ask_json(prompt, record_writer=True)
         try:
-            script = validate_script(ask_json(prompt, record_writer=True),
-                                     require_visual_evidence=True)
+            script = validate_script(candidate, require_visual_evidence=True)
             break
-        except ValueError:
-            print(f"Script attempt {attempt}/{SCRIPT_GEN_ATTEMPTS} failed validation")
+        except ValueError as exc:
+            previous_error = str(exc)
+            print(f"Script attempt {attempt}/{SCRIPT_GEN_ATTEMPTS} failed validation: "
+                  f"{previous_error}", file=sys.stderr, flush=True)
     else:
         raise ValueError(
             f"script generation failed validation after {SCRIPT_GEN_ATTEMPTS} attempts"

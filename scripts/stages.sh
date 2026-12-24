@@ -106,8 +106,14 @@ run_step() {
         generate_idea.py|generate_script.py|critique_script.py)
             progress "$1: this step can take several minutes, do not press Ctrl-C" ;;
     esac
-    # shellcheck disable=SC2086
-    $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1
+    if [ "$1" = generate_script.py ] && { true >&9; } 2>/dev/null; then
+        # Mirror script diagnostics to the launcher while retaining the stage exit status.
+        # shellcheck disable=SC2086
+        $NICE "$PYTHON" "scripts/$1" 2>&1 >> "$LOG" | tee -a "$LOG" >&9
+    else
+        # shellcheck disable=SC2086
+        $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1
+    fi
     progress "DONE: $1"
 }
 

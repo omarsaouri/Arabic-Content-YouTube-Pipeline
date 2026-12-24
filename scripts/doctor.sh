@@ -144,6 +144,12 @@ if [ -x "$TOOLCHAIN/bin/python" ]; then
     else
         fail "private trial receipt guard failed; inspect scripts/jobs.py and state/uploads.json handling"
     fi
+    if (cd "$PROJECT_DIR" && PYTHONPATH="$PROJECT_DIR/scripts" "$TOOLCHAIN/bin/python" \
+            -m unittest tests.test_fetch_licensed_visuals.LicensedVisuals.test_script_retry_reports_exact_error_and_reuses_it_in_next_prompt); then
+        pass "script validation diagnostics reach the next attempt"
+    else
+        fail "script validation retry regression; inspect scripts/generate_script.py"
+    fi
 fi
 if [ "${1:-}" != --offline ]; then
     if curl --fail --silent --show-error --head --max-time 8 https://pypi.org/simple/ >/dev/null; then
