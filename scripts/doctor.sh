@@ -150,6 +150,12 @@ if [ -x "$TOOLCHAIN/bin/python" ]; then
     else
         fail "script validation retry regression; inspect scripts/generate_script.py"
     fi
+    if (cd "$PROJECT_DIR" && PYTHONPATH="$PROJECT_DIR/scripts" "$TOOLCHAIN/bin/python" \
+            -m unittest tests.test_openai_metered); then
+        pass "metered text routing, credential isolation and spend guard verified offline"
+    else
+        fail "metered fallback regression; inspect scripts/models.py, scripts/openai_metered.py and scripts/accounts.py"
+    fi
 fi
 if [ "${1:-}" != --offline ]; then
     if curl --fail --silent --show-error --head --max-time 8 https://pypi.org/simple/ >/dev/null; then

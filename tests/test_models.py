@@ -17,7 +17,8 @@ class Models(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(tmp.cleanup)
-        for p in (patch.object(models, "WORK", Path(tmp.name)), patch("models.time.sleep")):
+        for p in (patch.object(models, "WORK", Path(tmp.name)), patch("models.time.sleep"),
+                  patch.object(models, "_DOTENV_PATH", Path(tmp.name) / ".env")):
             p.start()
             self.addCleanup(p.stop)
         self.calls = []

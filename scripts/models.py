@@ -1,8 +1,7 @@
-"""Verified subscription text calls. Never log raw process output or prompts.
+"""Verified subscription and metered text calls.
 
 Each call probes the preferred subscription again so a reset takes effect on
-the very next call. The paid API route has no authenticated production adapter;
-exhausting both subscriptions fails closed instead of silently billing an API.
+the very next call. Never log raw process output or prompts.
 """
 from __future__ import annotations
 
@@ -18,11 +17,11 @@ import uuid
 
 from accounts import LEDGER, Ledger, SpendingUnavailable, cents, month_now
 from config import CLI_BACKOFF, CLI_TIMEOUT, SUBSCRIPTIONS, WORK
+from openai_metered import OpenAIMetered
 
-# No production adapter is registered. Tests inject a fake metered adapter;
-# a real one requires independent authentication and actual usage verification.
 _METERED_ADAPTER = None
 _LEDGER_PATH = LEDGER
+_DOTENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
 class ModelError(RuntimeError):
@@ -92,7 +91,14 @@ def attempt(provider: str, prompt: str, research: bool, cwd: Path) -> dict:
 
 def _paid_fallback(prompt: str, research: bool, record_writer: bool) -> dict:
     adapter = _METERED_ADAPTER
-    if adapter is None or getattr(adapter, "verified", False) is not True:
+    if adapter is None:
+        if research:
+            raise ModelError("paid_api_research_unmetered")
+        adapter = OpenAIMetered(_DOTENV_PATH)
+        adapter.verify()
+        if adapter.verified and not adapter.supports(prompt, research):
+            raise ModelError("paid_api_request_unsupported")
+    if getattr(adapter, "verified", False) is not True:
         raise ModelError("subscription_accounts_exhausted; paid_api_adapter_unverified")
     event_id, month = uuid.uuid4().hex, month_now()
     try:
@@ -101,8 +107,11 @@ def _paid_fallback(prompt: str, research: bool, record_writer: bool) -> dict:
                 raise SpendingUnavailable("existing_reservation")
             try:
                 response = adapter.invoke(prompt, research=research)
+            except KeyboardInterrupt:
+                ledger.settle(event_id, month, "production", None)
+                raise
             except Exception:
-                ledger.settle(event_id, month, "retry", None)
+                ledger.settle(event_id, month, "production", None)
                 raise ModelError("paid_api_attempt_unknown_cost") from None
             actual = response.get("actual_usd") if isinstance(response, dict) else None
             try:
@@ -110,7 +119,8 @@ def _paid_fallback(prompt: str, research: bool, record_writer: bool) -> dict:
                     cents(actual)
             except ValueError:
                 actual = None
-            ledger.settle(event_id, month, "production", actual)
+            exact = response.get("exact_usd") if actual is not None else None
+            ledger.settle(event_id, month, "production", actual, exact_usd=exact)
     except SpendingUnavailable as exc:
         raise ModelError(str(exc)) from None
     if actual is None:
@@ -118,6 +128,7 @@ def _paid_fallback(prompt: str, research: bool, record_writer: bool) -> dict:
     payload = response.get("payload")
     if not isinstance(payload, dict):
         raise ModelError("invalid_paid_api_payload")
+    print("model provider=openai-api fallback=True")
     if record_writer:
         (WORK / "writer.txt").write_text("openai-api", encoding="utf-8")
     return payload
@@ -157,6 +168,6 @@ def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None,
             if reason not in ("timeout", "network", "service", "invalid_json", "empty") or n == attempts:
                 break
             time.sleep(CLI_BACKOFF)
-    if len(providers) == 2 and limited == set(providers):
+    if providers and limited == set(providers) and exclude not in ("codex", "openai-api"):
         return _paid_fallback(prompt, research, record_writer)
     raise ModelError("subscription_model_attempts_exhausted")

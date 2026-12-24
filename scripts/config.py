@@ -1,6 +1,7 @@
 """Shared constants used across pipeline stages."""
 
 import os
+from decimal import Decimal
 from pathlib import Path
 from jobs import require_job
 
@@ -16,3 +17,11 @@ WORK = require_job() if "PIPELINE_JOB" in os.environ else Path("work")
 SUBSCRIPTIONS = ("claude", "codex")
 CLI_TIMEOUT = 600
 CLI_BACKOFF = 5
+
+# Standard text rates per million tokens below the long-context threshold.
+# https://developers.openai.com/api/docs/models/gpt-5.4
+OPENAI_MODEL = "gpt-5.4-2026-03-05"
+OPENAI_MAX_OUTPUT_TOKENS = 8192
+OPENAI_INPUT_PRICE = Decimal("2.50")
+OPENAI_CACHED_PRICE = Decimal("0.25")
+OPENAI_OUTPUT_PRICE = Decimal("15.00")

@@ -1,13 +1,11 @@
 """Local, conservative OpenAI spending ledger for all channel work.
 
-This is an accounting gate, not an API client. A verified shared account usage
-snapshot and a supported authenticated caller are required before any API spend.
-The default pipeline has neither, and therefore cannot invoke the paid route.
+A verified shared account usage snapshot is required before any API spend.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from pathlib import Path
 import sqlite3
 from zoneinfo import ZoneInfo
@@ -36,6 +34,10 @@ def month_now() -> str:
     return datetime.now(ZoneInfo("Africa/Casablanca")).strftime("%Y-%m")
 
 
+def charge_cents(amount_cents: int, exact_usd: str | None) -> Decimal:
+    return Decimal(amount_cents) if exact_usd is None else Decimal(exact_usd) * 100
+
+
 class Ledger:
     def __init__(self, path: Path = LEDGER):
         self.path = path
@@ -47,7 +49,8 @@ class Ledger:
                 id TEXT PRIMARY KEY, month TEXT NOT NULL, category TEXT NOT NULL,
                 amount_cents INTEGER, recorded_at TEXT NOT NULL,
                 covered INTEGER NOT NULL DEFAULT 0,
-                ceiling_cents INTEGER
+                ceiling_cents INTEGER,
+                exact_usd TEXT
             );
             CREATE TABLE IF NOT EXISTS snapshots (
                 month TEXT PRIMARY KEY, external_cents INTEGER NOT NULL,
@@ -64,11 +67,19 @@ class Ledger:
         """)
         # Earlier offline ledgers had no coverage marker. Preserve every actual
         # as uncovered rather than trusting a timestamp-based old snapshot.
-        columns = {row[1] for row in self.db.execute("PRAGMA table_info(charges)")}
-        if "covered" not in columns:
-            self.db.execute("ALTER TABLE charges ADD COLUMN covered INTEGER NOT NULL DEFAULT 0")
-        if "ceiling_cents" not in columns:
-            self.db.execute("ALTER TABLE charges ADD COLUMN ceiling_cents INTEGER")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            columns = {row[1] for row in self.db.execute("PRAGMA table_info(charges)")}
+            if "covered" not in columns:
+                self.db.execute("ALTER TABLE charges ADD COLUMN covered INTEGER NOT NULL DEFAULT 0")
+            if "ceiling_cents" not in columns:
+                self.db.execute("ALTER TABLE charges ADD COLUMN ceiling_cents INTEGER")
+            if "exact_usd" not in columns:
+                self.db.execute("ALTER TABLE charges ADD COLUMN exact_usd TEXT")
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.close()
+            raise
 
     def close(self) -> None:
         self.db.close()
@@ -132,21 +143,21 @@ class Ledger:
                 raise ValueError("Duplicate covered event")
             newly_covered = 0
             for event_id in covered_event_ids:
-                charge = self.db.execute("SELECT month, amount_cents, covered FROM charges WHERE id=?",
+                charge = self.db.execute("SELECT month, amount_cents, covered, exact_usd FROM charges WHERE id=?",
                                          (event_id,)).fetchone()
                 if charge is None or charge[0] != month or charge[1] is None:
                     raise ValueError("Coverage must name a known priced charge in this month")
                 if row and external == row[0] and not charge[2]:
                     raise ValueError("Unchanged snapshot cannot cover a new charge")
                 if not charge[2]:
-                    newly_covered += charge[1]
+                    newly_covered += charge_cents(charge[1], charge[3])
             if row and external - row[0] < newly_covered:
                 raise ValueError("New account total does not cover named charges")
             if covered_event_ids:
                 self.db.executemany("UPDATE charges SET covered=1 WHERE id=?",
                                     [(event_id,) for event_id in covered_event_ids])
-            covered_total = self.db.execute("SELECT COALESCE(SUM(amount_cents), 0) FROM charges "
-                                            "WHERE month=? AND covered=1", (month,)).fetchone()[0]
+            covered_total = sum(charge_cents(*charge) for charge in self.db.execute(
+                "SELECT amount_cents, exact_usd FROM charges WHERE month=? AND covered=1", (month,)))
             if external < covered_total:
                 raise ValueError("Account total cannot be below covered charges")
             if row is None or external > row[0]:
@@ -192,8 +203,8 @@ class Ledger:
                                       (month,)).fetchone()
             if unknown:
                 raise SpendingUnavailable("unknown_cost")
-            uncovered = self.db.execute("SELECT COALESCE(SUM(amount_cents), 0) FROM charges "
-                                        "WHERE month=? AND covered=0", (month,)).fetchone()[0]
+            uncovered = sum(charge_cents(*charge) for charge in self.db.execute(
+                "SELECT amount_cents, exact_usd FROM charges WHERE month=? AND covered=0", (month,)))
             pending = self.db.execute("SELECT COALESCE(SUM(ceiling_cents), 0) FROM reservations "
                                       "WHERE month=?", (month,)).fetchone()[0]
             if snapshot[0] + uncovered + pending + ceiling > LIMIT_CENTS:
@@ -205,11 +216,17 @@ class Ledger:
             self.db.execute("ROLLBACK")
             raise
 
-    def settle(self, event_id: str, month: str, category: str, amount_usd: str | None) -> None:
+    def settle(self, event_id: str, month: str, category: str, amount_usd: str | None,
+               *, exact_usd: str | None = None) -> None:
         """Record an attempted call once, including retries and unknown costs."""
         if category not in CATEGORIES or not valid_month(month):
             raise ValueError("Invalid settlement")
         amount = None if amount_usd is None else cents(amount_usd)
+        if exact_usd is not None:
+            exact = Decimal(exact_usd)
+            if (not exact.is_finite() or exact < 0
+                    or (exact * 100).to_integral_value(rounding=ROUND_CEILING) != amount):
+                raise ValueError("Exact charge must agree with rounded ledger amount")
         self.db.execute("BEGIN IMMEDIATE")
         try:
             row = self.db.execute("SELECT month, ceiling_cents FROM reservations WHERE id=?",
@@ -217,9 +234,9 @@ class Ledger:
             if row is None or row[0] != month:
                 raise SpendingUnavailable("missing_reservation")
             self.db.execute("INSERT INTO charges "
-                            "(id, month, category, amount_cents, recorded_at, ceiling_cents) "
-                            "VALUES (?, ?, ?, ?, ?, ?)",
-                            (event_id, month, category, amount, now_iso(), row[1]))
+                            "(id, month, category, amount_cents, recorded_at, ceiling_cents, exact_usd) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (event_id, month, category, amount, now_iso(), row[1], exact_usd))
             if amount is not None and amount > row[1]:
                 self.db.execute("INSERT INTO spending_holds (event_id, month, reason) "
                                 "VALUES (?, ?, 'actual_exceeded_ceiling')", (event_id, month))

@@ -244,3 +244,27 @@ marked as examples.
   subject, place and year rules. The validators remain unchanged.
 - Check: `scripts/doctor.sh --offline` tests rejected and accepted fixtures
   without calling a model.
+
+## Script judge stopped at the only eligible subscription's limit
+
+- Symptom: a Claude-written script passed validation, then the judge reported
+  `subscription_model_attempts_exhausted` after Codex hit its usage limit.
+- Cause: the paid fallback required both subscriptions to hit their limits,
+  even when the judge correctly excluded the writer's company.
+- Fix: when every eligible subscription hits its limit, the text fallback uses
+  the pinned OpenAI Responses model. Both Codex and the API are excluded for an
+  OpenAI writer. The Mac uses a literal `OPENAI_API_KEY` assignment in its local
+  `.env` and checks access to the pinned model before generation. The same
+  current-month account snapshot in `state/model_usage.sqlite` remains required.
+- Pricing: [GPT-5.4 standard rates](https://developers.openai.com/api/docs/models/gpt-5.4).
+  The $0.81 reservation includes 8,192 output tokens and the uncached input
+  ceiling. Settlement records exact usage cost including cached input and
+  reasoning output tokens. Missing usage records an unknown charge and blocks
+  further spending until reconciled. Account access errors before generation
+  record no charge. Paid web search remains disabled pending a verified price
+  ceiling, so research requests retain their subscription requirement.
+- Check: `scripts/doctor.sh --offline` uses stubbed HTTPS and a temporary ledger
+  for the judge, credential, cutoff and unknown-charge cases. Account access
+  is checked on the Mac when fallback is needed.
+- Rollback: revert the adapter commit through the normal tested merge process
+  and retain the ledger, including open reservations and unknown charges.
