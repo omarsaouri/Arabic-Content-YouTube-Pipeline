@@ -137,6 +137,14 @@ if [ -x "$TOOLCHAIN/bin/ffprobe" ]; then
     probe_version="$($TOOLCHAIN/bin/ffprobe -version 2>&1 | head -1)"
     case "$probe_version" in *"ffprobe version 7.1.1"*) pass "$probe_version";; *) fail "ffprobe 7.1.1 required ($probe_version); run scripts/setup.sh";; esac
 fi
+if [ -x "$TOOLCHAIN/bin/python" ]; then
+    if (cd "$PROJECT_DIR" && PYTHONPATH="$PROJECT_DIR/scripts" "$TOOLCHAIN/bin/python" \
+            -m unittest tests.test_jobs.Jobs.test_private_recovery_protects_receipts); then
+        pass "private trial recovery protects upload and export receipts"
+    else
+        fail "private trial receipt guard failed; inspect scripts/jobs.py and state/uploads.json handling"
+    fi
+fi
 if [ "${1:-}" != --offline ]; then
     if curl --fail --silent --show-error --head --max-time 8 https://pypi.org/simple/ >/dev/null; then
         pass "package network reachable"

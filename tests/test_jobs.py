@@ -39,6 +39,9 @@ from pathlib import Path
 import os, sys
 with (WORK / 'steps').open('a') as out:
     print(Path(__file__).stem, file=out)
+if Path(__file__).stem == os.getenv('PAUSE'):
+    print('waiting', flush=True)
+    sys.stdin.readline()
 if Path(__file__).stem == os.getenv('FAIL'):
     sys.exit(17)
 if Path(__file__).stem == 'studio':
@@ -57,14 +60,12 @@ for stage, output, content in (
 ):
     if name == stage and name != os.getenv('FAIL'):
         (WORK / output).write_text(content)
-if Path(__file__).stem == os.getenv('PAUSE'):
-    print('waiting', flush=True)
-    sys.stdin.readline()
 """)
 
     def launch(self, *args: str, **env: str) -> subprocess.Popen:
         return subprocess.Popen([sys.executable, 'scripts/jobs.py', *args], cwd=self.root,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=True,
                                 env={"PATH": str(self.root / "bin"), "PRIVACY_STATUS": "private", **env})
 
     def power_stubs(self, baseline: str = "0") -> None:
@@ -160,6 +161,107 @@ while :; do /bin/sleep .05; done
             self.assertEqual(run.returncode, 143)
         self.assertEqual(self.power_calls(), ["read", "set1", "set0"])
         self.assertEqual((self.root / "sleep-state").read_text(), "0\n")
+
+    def test_prepare_launcher_shows_progress_with_stage_output_logged(self) -> None:
+        shutil.copy("run_pipeline.sh", self.root / "run_pipeline.sh")
+        bin_path = self.root / ".toolchain/bin"
+        bin_path.mkdir(parents=True)
+        (bin_path / "python").symlink_to(sys.executable)
+        for name in ("curl", "ffmpeg", "caffeinate"):
+            (bin_path / name).symlink_to(self.root / "bin" / name)
+        for binary in (bin_path / "pmset", self.root / "scripts/doctor.sh"):
+            binary.write_text("#!/bin/bash\nexit 0\n")
+            binary.chmod(0o700)
+        result = subprocess.run(
+            ["/bin/bash", "run_pipeline.sh", "--prepare-only"], cwd=self.root,
+            env={"PATH": "/usr/bin:/bin", "HOME": str(self.root),
+                 "SKIP_UPLOAD": "1", "PRIVACY_STATUS": "private"},
+            capture_output=True, timeout=10)
+        log = next(self.root.glob("logs/*")).read_bytes()
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn(b"AWAITING VISUALS", result.stdout)
+        for message in (b"START: generate_idea.py", b"DONE: generate_idea.py"):
+            self.assertEqual(result.stderr.count(message), 1)
+            self.assertEqual(log.count(message), 1)
+
+    def test_private_recovery_protects_receipts(self) -> None:
+        import json
+        name = "private-" + "a" * 32
+        job = self.root / "jobs" / name
+        job.mkdir(parents=True)
+        (self.root / "state").mkdir()
+        ledger = self.root / "state/uploads.json"
+        for artifact in (job / "studio", job / "upload_result.json", ledger):
+            payload = json.dumps({name: {"stage": "pending"}})
+            artifact.write_text(payload)
+            with self.launch("--fresh-job", name, "--recover-private-job", SKIP_UPLOAD="1") as run:
+                run.communicate(timeout=10)
+                self.assertNotEqual(run.returncode, 0)
+            self.assertEqual(artifact.read_text(), payload)
+            self.assertFalse((self.root / "state/abandoned").exists())
+            artifact.unlink()
+
+    def test_private_recovery_preserves_script_and_progress(self) -> None:
+        name = "private-" + "b" * 32
+        job = self.root / "jobs" / name
+        args = ("--fresh-job", name, "--recover-private-job")
+        with self.launch(*args, FAIL="build_grid", SKIP_UPLOAD="1") as first:
+            _, err = first.communicate(timeout=10)
+            self.assertEqual(first.returncode, 17, err)
+            self.assertIn(b"START: generate_idea.py", err)
+            self.assertIn(b"this step can take several minutes, do not press Ctrl-C", err)
+            self.assertIn(b"DONE: generate_idea.py", err)
+            self.assertNotIn(b"DONE: build_grid.py", err)
+        log = next(self.root.glob("logs/*")).read_bytes()
+        self.assertIn(b"START: generate_idea.py", log)
+        self.assertIn(b"DONE: generate_idea.py", log)
+        with self.launch(*args, SKIP_UPLOAD="1") as second:
+            _, err = second.communicate(timeout=10)
+            self.assertEqual(second.returncode, 0, err)
+        steps = (job / "steps").read_text().splitlines()
+        for stage in ("generate_idea", "generate_script", "critique_script",
+                      "synthesize_audio", "build_visual_plan"):
+            self.assertEqual(steps.count(stage), 1, steps)
+        self.assertEqual(steps.count("build_grid"), 2)
+        self.assertTrue((job / "studio").is_dir())
+
+    def test_private_recovery_after_sigint_during_idea(self) -> None:
+        import time
+
+        name = "private-" + "d" * 32
+        args = ("--fresh-job", name, "--recover-private-job")
+        with self.launch(*args, PAUSE="generate_idea", SKIP_UPLOAD="1") as first:
+            try:
+                for _ in range(200):
+                    if any("waiting" in f.read_text() for f in self.root.glob("logs/*")):
+                        break
+                    time.sleep(.025)
+                else:
+                    self.fail("did not reach paused idea stage")
+            finally:
+                os.killpg(first.pid, signal.SIGINT)
+                # Keep stdin open until the process handles SIGINT.
+                first.wait(timeout=10)
+            self.assertNotEqual(first.returncode, 0)
+        with self.launch(*args, SKIP_UPLOAD="1") as retry:
+            _, err = retry.communicate(timeout=10)
+            self.assertEqual(retry.returncode, 0, err)
+        archive, = (self.root / "state/abandoned").glob(f"{name}-interrupted-*Z")
+        self.assertFalse((archive / "idea.json").exists())
+        self.assertTrue((self.root / "jobs" / name / "studio").is_dir())
+
+    def test_private_recovery_with_script_and_no_critique(self) -> None:
+        name = "private-" + "c" * 32
+        args = ("--fresh-job", name, "--recover-private-job")
+        with self.launch(*args, FAIL="critique_script", SKIP_UPLOAD="1") as first:
+            _, err = first.communicate(timeout=10)
+            self.assertEqual(first.returncode, 17, err)
+        with self.launch(*args, SKIP_UPLOAD="1") as second:
+            _, err = second.communicate(timeout=10)
+            self.assertEqual(second.returncode, 0, err)
+        steps = (self.root / "jobs" / name / "steps").read_text().splitlines()
+        self.assertEqual(steps.count("generate_script"), 1)
+        self.assertEqual(steps.count("critique_script"), 2)
 
     def test_failure_and_restart(self) -> None:
         sentinel = self.root / "work" / "keep"

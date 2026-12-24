@@ -28,9 +28,9 @@ done
 job="$("$PYTHON" scripts/private_trial_state.py)"
 receipt="$(mktemp state/private-test.XXXXXXXX)"
 trap 'rm -f "$receipt"' EXIT
-if [ ! -d "jobs/$job" ]; then
+if [ ! -d "jobs/$job/studio" ]; then
     if ! PRIVATE_TEST_AUTO_REVIEW=0 SKIP_UPLOAD=1 PRIVACY_STATUS=private \
-            ./run_pipeline.sh --fresh-job "$job" >"$receipt"; then
+            ./run_pipeline.sh --fresh-job "$job" --recover-private-job >"$receipt"; then
         cat "$receipt" >&2
         echo "FAIL: private trial $job did not export; rerun retains this identity" >&2
         exit 1
@@ -39,9 +39,6 @@ if [ ! -d "jobs/$job" ]; then
         echo "FAIL: fresh run did not confirm the persisted job $job" >&2
         exit 1
     fi
-elif [ ! -d "jobs/$job/studio" ]; then
-    echo "FAIL: private trial $job stopped before export; inspect it before any new trial" >&2
-    exit 1
 fi
 "$PYTHON" - "$job" <<'PY'
 import json

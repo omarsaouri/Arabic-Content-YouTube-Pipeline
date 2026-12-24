@@ -14,6 +14,7 @@ import sys
 
 from models import ask_json
 
+from prepared_inputs import write_atomic
 from config import WORK
 
 AXES = ("fluency", "coherence", "instruction_following", "register_adherence", "consistency")
@@ -202,9 +203,7 @@ def main() -> None:
     if ((WORK / "script.json").read_bytes() != script_bytes
             or (WORK / "idea.json").read_bytes() != idea_bytes):
         raise ScriptQualityError("Script or idea changed during critique")
-    (WORK / "script_critique.json").write_text(
-        json.dumps(critique, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    write_atomic(WORK / "script_critique.json", critique)
 
     if failing:
         raise ScriptQualityError(

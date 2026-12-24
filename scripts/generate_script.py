@@ -6,6 +6,7 @@ import re
 import statistics
 import sys
 
+from prepared_inputs import write_atomic
 from config import CHANNEL_NAME
 from models import ask_json
 import visual_query
@@ -230,7 +231,7 @@ def main() -> None:
             f"script generation failed validation after {SCRIPT_GEN_ATTEMPTS} attempts"
         ) from None
 
-    (WORK / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_atomic(WORK / "script.json", script)
     words = sum(len(s["narration"].split()) for s in script["subtopics"])
     print(f"Script generated: '{script['video_title']}' "
           f"({N_SUBTOPICS} subtopics, ~{words} narration words)")

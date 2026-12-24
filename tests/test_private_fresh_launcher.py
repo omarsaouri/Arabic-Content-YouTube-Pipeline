@@ -26,7 +26,11 @@ if args[:1] == ['--fresh-job']:
     if os.environ.get('MOCK_BEFORE_JOB') == '1':
         sys.exit(17)
     path = root / 'jobs' / job
-    path.mkdir(parents=True)  # exclusive, like the real jobs.py
+    sys.path.insert(0, str(root / 'scripts'))
+    from jobs import acquire, recover_private_job
+    lock = acquire()
+    if not recover_private_job(path):
+        path.mkdir(parents=True)
     print('JOB_CREATED: ' + job, flush=True)
     if os.environ.get('MOCK_BEFORE_EXPORT') == '1':
         sys.exit(17)
@@ -63,7 +67,7 @@ class PrivateFreshLauncher(unittest.TestCase):
                         '.local/bin', '.nvm/versions/node/v20.19.3/bin'):
             (self.root / dirname).mkdir(parents=True, exist_ok=True)
         for name in ('private_fresh_test.sh', 'private_trial_state.py',
-                     'toolchain.sh', 'command_path.sh'):
+                     'toolchain.sh', 'command_path.sh', 'jobs.py', 'prepared_inputs.py'):
             shutil.copy(Path('scripts') / name, self.root / 'scripts' / name)
         (self.root / '.toolchain/bin/python').symlink_to(sys.executable)
         (self.root / '.toolchain/bin/git').write_text('#!/bin/sh\ncase "$1" in branch) echo master;; diff) exit 0;; *) exit 2;; esac\n')
@@ -75,7 +79,6 @@ class PrivateFreshLauncher(unittest.TestCase):
         launcher = self.root / 'run_pipeline.sh'
         launcher.write_text(MOCK_PIPELINE)
         launcher.chmod(0o700)
-        (self.root / 'scripts/jobs.py').write_text('''from pathlib import Path\ndef checked_job(name):\n    path = Path('jobs') / name\n    if not path.is_dir() or path.is_symlink(): raise ValueError('bad job')\n    return path\n''')
         (self.root / 'scripts/studio.py').write_text('''import json\ndef verify(bundle, info):\n    if json.loads((bundle / 'manifest.json').read_text()) != info: raise ValueError('changed')\n''')
         (self.root / 'scripts/export_checks.py').write_text('''from pathlib import Path\nimport os\ndef check_export(job, info):\n    if os.getenv('MOCK_FAIL_CHECK') == '1': raise ValueError('media check failed')\n    count = Path('check-count')\n    count.write_text(str(int(count.read_text()) + 1 if count.exists() else 1))\n''')
 
@@ -129,16 +132,17 @@ class PrivateFreshLauncher(unittest.TestCase):
         self.assertEqual([c[0] for c in json.loads((self.root / 'calls.json').read_text())],
                          ['--fresh-job', '--resume', '--resume'])
 
-    def test_interrupted_before_export_holds_same_identity(self):
+    def test_interrupted_before_export_archives_and_reuses_identity(self):
         first = self.run_trial(MOCK_BEFORE_EXPORT='1')
         self.assertNotEqual(first.returncode, 0)
         job = self.identity()
+        (self.root / 'jobs' / job / 'trending.json').write_text('[]')
         second = self.run_trial()
-        self.assertNotEqual(second.returncode, 0)
-        self.assertIn(job, second.stderr)
-        self.assertEqual(json.loads((self.root / 'calls.json').read_text()),
-                         [['--fresh-job', job]])
-        self.assertFalse((self.root / 'insert-count').exists())
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(self.identity(), job)
+        archive, = (self.root / 'state/abandoned').glob(f'{job}-interrupted-*Z')
+        self.assertEqual((archive / 'trending.json').read_text(), '[]')
+        self.assertEqual((self.root / 'insert-count').read_text(), '1')
 
     def test_interrupted_before_creation_retries_same_identity(self):
         self.assertNotEqual(self.run_trial(MOCK_BEFORE_JOB='1').returncode, 0)
@@ -146,7 +150,7 @@ class PrivateFreshLauncher(unittest.TestCase):
         self.assertEqual(self.run_trial().returncode, 0)
         self.assertEqual(self.identity(), job)
         calls = json.loads((self.root / 'calls.json').read_text())
-        self.assertEqual(calls[:2], [['--fresh-job', job], ['--fresh-job', job]])
+        self.assertEqual(calls[:2], [['--fresh-job', job, '--recover-private-job']] * 2)
         self.assertEqual((self.root / 'insert-count').read_text(), '1')
 
     def test_pending_insert_retry_never_inserts_twice(self):

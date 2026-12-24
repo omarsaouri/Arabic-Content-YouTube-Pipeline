@@ -10,26 +10,9 @@ import tempfile
 from critique_script import AXES, SCRIPT_QUALITY_FLOOR
 from generate_script import validate_script
 from jobs import require_job
+from prepared_inputs import write_atomic
 from topics import FLOORS, passes
 from visual_plan import validate as validate_visual_plan
-
-
-def write_atomic(path: Path, payload: dict) -> None:
-    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False,
-                                     mode="w", encoding="utf-8") as f:
-        tmp = Path(f.name)
-        try:
-            json.dump(payload, f, ensure_ascii=False, indent=2, allow_nan=False)
-            f.flush()
-            os.fsync(f.fileno())
-            os.replace(tmp, path)
-            directory = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-        finally:
-            tmp.unlink(missing_ok=True)
 
 
 def digest(path: Path) -> str:

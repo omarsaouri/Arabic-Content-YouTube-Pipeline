@@ -2,6 +2,7 @@
 import json
 import sys
 
+from prepared_inputs import write_atomic
 from config import WORK
 from models import ask_json
 from topics import FLOORS, load_history, overlaps, passes
@@ -96,7 +97,7 @@ def main() -> None:
     idea = dict(candidates[index])
     for key in (*FLOORS, "topical_relevance"):
         idea[key + "_score"] = row.get(key, 0)
-    (WORK / "idea.json").write_text(json.dumps(idea, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_atomic(WORK / "idea.json", idea)
     print("Idea selected", index, {key: row[key] for key in FLOORS})
 
 

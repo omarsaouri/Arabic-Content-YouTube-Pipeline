@@ -218,3 +218,17 @@ marked as examples.
   lowercase and mixed-case suffix rejection. The Commons fixture verifies the
   unchanged credit in the visual plan, attribution record and Studio export;
   missing credit yields no plan.
+
+## Private trial interrupted before Studio export
+
+- Symptom: Ctrl-C during an apparently idle model stage left the persisted job
+  stuck at `FAIL: private trial … stopped before export`.
+- Cause: the launcher treated any existing pre-export directory as unrecoverable,
+  and stage progress went only to the daily log.
+- Fix: rerun the same private launcher. Under the production lock it archives
+  attempts without a saved idea or script in `state/abandoned/`, retries with the
+  same job ID, or reuses saved work and resumes at the first unfinished stage.
+  A saved failed critique still stops the job. Upload ledger entries and receipt
+  files prohibit pre-export recovery. Stage START/DONE lines appear in both the
+  terminal and the daily log.
+- Check: `scripts/doctor.sh --offline` verifies receipt protection with fixtures.

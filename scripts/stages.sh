@@ -88,12 +88,27 @@ NICE=""
 command -v nice >/dev/null 2>&1 && NICE="nice -n 19"
 command -v ionice >/dev/null 2>&1 && NICE="$NICE ionice -c3"
 
+progress() {
+    local line
+    line="--- $(date '+%T') $* ---"
+    printf '%s\n' "$line" >> "$LOG"
+    if { true >&9; } 2>/dev/null; then
+        printf '%s\n' "$line" >&9
+    else
+        printf '%s\n' "$line" >&2
+    fi
+}
+
 run_step() {
     CURRENT_STEP="$1"
-    echo "--- $(date '+%T') START: $1 ---" >> "$LOG"
+    progress "START: $1"
+    case "$1" in
+        generate_idea.py|generate_script.py|critique_script.py)
+            progress "$1: this step can take several minutes, do not press Ctrl-C" ;;
+    esac
     # shellcheck disable=SC2086
     $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1
-    echo "--- $(date '+%T') DONE: $1 ---" >> "$LOG"
+    progress "DONE: $1"
 }
 
 # Advisory-only step: its output enriches a later stage but is never required. It must
@@ -104,42 +119,75 @@ run_step() {
 # ERR trap: the `|| ...` makes the failure non-fatal and logs it loudly.
 run_step_optional() {
     CURRENT_STEP="$1"
-    echo "--- $(date '+%T') START (optional): $1 ---" >> "$LOG"
+    progress "START: $1 (optional)"
     # shellcheck disable=SC2086
     if $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1; then
-        echo "--- $(date '+%T') DONE: $1 ---" >> "$LOG"
+        progress "DONE: $1"
     else
-        echo "--- $(date '+%T') WARN: optional step $1 failed (exit $?), continuing ---" >> "$LOG"
+        progress "DONE: $1 (optional step failed with exit $?, continuing)"
     fi
 }
 
 run_ffmpeg() {
     CURRENT_STEP="$1"
     shift
+    progress "START: $CURRENT_STEP"
     ffmpeg "$@" >> "$LOG" 2>&1
+    progress "DONE: $CURRENT_STEP"
+}
+
+checkpoint() {
+    local marker="$WORK/.done-${2}"
+    if [ "$PRIVATE_RECOVERY" = 1 ] && [ -f "$marker" ]; then
+        return
+    fi
+    "$@"
+    if [ "$PRIVATE_CHECKPOINTS" = 1 ]; then
+        : > "$marker"
+    fi
+}
+
+run_prepared() {
+    CURRENT_STEP="prepared-inputs:$1"
+    progress "START: $CURRENT_STEP"
+    "$PYTHON" scripts/prepared_inputs.py "$1" >> "$LOG" 2>&1
+    progress "DONE: $CURRENT_STEP"
+}
+
+has_saved_output() {
+    [ "$PRIVATE_RECOVERY" = 1 ] && { [ -e "$WORK/$1" ] || [ -L "$WORK/$1" ]; }
 }
 
 echo "=== Job $PIPELINE_JOB: $(date) ===" >> "$LOG"
 
-if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ]; then
+if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ] && ! has_saved_output prepared_inputs.json; then
     # Bounded wait for network after a Power Nap wake — Wi-Fi/DNS can take a few seconds
     # to settle, and that showed up as the claude CLI returning empty output on the first
     # call of the day. Doesn't fail the run itself either way; it just gives the network
     # a head start before the (already-retried) claude calls begin.
     CURRENT_STEP="network-wait"
+    progress "START: network-wait"
     for i in $(seq 1 10); do
         curl -fsS --max-time 3 https://api.anthropic.com >/dev/null 2>&1 && break
         sleep 3
     done
+    progress "DONE: network-wait"
 
-    run_step_optional fetch_trending.py   # advisory trending signal for idea seeding; never fatal
-    run_step generate_idea.py
-    run_step generate_script.py
-    run_step critique_script.py            # hard quality gate: ScriptQualityError aborts the run
-    run_step synthesize_audio.py
-    run_ffmpeg concat-audio -y -f concat -safe 0 -i "$WORK/audio_concat.txt" -c copy "$WORK/voiceover.mp3"
-    CURRENT_STEP="prepared-inputs"
-    "$PYTHON" scripts/prepared_inputs.py save >> "$LOG" 2>&1
+    if ! has_saved_output idea.json && ! has_saved_output script.json; then
+        run_step_optional fetch_trending.py
+        run_step generate_idea.py
+    fi
+    if ! has_saved_output script.json; then
+        run_step generate_script.py
+    fi
+    if has_saved_output script_critique.json; then
+        run_prepared validate-critique
+    else
+        run_step critique_script.py
+    fi
+    checkpoint run_step synthesize_audio.py
+    checkpoint run_ffmpeg concat-audio -y -f concat -safe 0 -i "$WORK/audio_concat.txt" -c copy "$WORK/voiceover.mp3"
+    run_prepared save
     if [ "$PREPARE_ONLY" = 1 ]; then
         echo "=== AWAITING VISUALS: job $PIPELINE_JOB prepared; no render, upload or state update ===" >> "$LOG"
         echo "AWAITING VISUALS: job $PIPELINE_JOB; supply reviewed assets, then use --continue-visual"
@@ -147,16 +195,14 @@ if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ]; then
     fi
 fi
 if [ "$RESUME" = 0 ]; then
-    CURRENT_STEP="validate-prepared-inputs"
-    "$PYTHON" scripts/prepared_inputs.py validate >> "$LOG" 2>&1
-    run_step build_visual_plan.py
-    run_step build_grid.py
-    run_step build_zoom_clips.py
-    run_ffmpeg concat-video -y -f concat -safe 0 -i "$WORK/video_concat.txt" -c copy "$WORK/video_timeline.mp4"
-    run_step build_captions.py
-    CURRENT_STEP="validate-prepared-inputs-before-render"
-    "$PYTHON" scripts/prepared_inputs.py validate >> "$LOG" 2>&1
-    run_step render_final.py
+    run_prepared validate
+    checkpoint run_step build_visual_plan.py
+    checkpoint run_step build_grid.py
+    checkpoint run_step build_zoom_clips.py
+    checkpoint run_ffmpeg concat-video -y -f concat -safe 0 -i "$WORK/video_concat.txt" -c copy "$WORK/video_timeline.mp4"
+    checkpoint run_step build_captions.py
+    run_prepared validate
+    checkpoint run_step render_final.py
 fi
 run_step studio.py
 

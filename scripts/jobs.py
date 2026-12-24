@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
 import sys
 import tempfile
-from datetime import datetime
+from datetime import UTC, datetime
 
 LOCK = Path("state/production.lock")
 JOBS = Path("jobs")
@@ -42,6 +43,46 @@ def acquire() -> int:
     return fd
 
 
+def recover_private_job(job: Path) -> bool:
+    """Under the production lock, return whether to resume in place."""
+    from prepared_inputs import _read_regular
+
+    ledger = Path("state/uploads.json")
+    if ledger.exists() or ledger.is_symlink():
+        entries = json.loads(_read_regular(ledger))
+        if not isinstance(entries, dict) or job.name in entries:
+            raise ValueError("Private recovery blocked by upload ledger; inspect before retry")
+    if not (job.exists() or job.is_symlink()):
+        return False
+    checked_job(job.name)
+    for name in ("studio", "upload_result.json"):
+        path = job / name
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"Private recovery cannot modify a job with {name}")
+    completed = False
+    for name in ("script.json", "idea.json"):
+        path = job / name
+        if path.exists() or path.is_symlink():
+            # Refuse damaged or nonregular outputs without charging for them again.
+            if not isinstance(json.loads(_read_regular(path)), dict):
+                raise ValueError(f"Invalid saved private recovery output: {name}")
+            completed = True
+    if completed:
+        return True
+
+    abandoned = Path("state/abandoned")
+    abandoned.mkdir(mode=0o700, exist_ok=True)
+    if abandoned.is_symlink():
+        raise ValueError("Unsafe abandoned jobs directory")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    target = abandoned / f"{job.name}-interrupted-{stamp}"
+    if target.exists() or target.is_symlink():
+        raise ValueError("Private recovery archive already exists")
+    job.rename(target)
+    print(f"Archived interrupted job at {target}", flush=True)
+    return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group()
@@ -49,7 +90,15 @@ def main() -> None:
     group.add_argument("--continue-visual", help="render a prepared job after its licensed visual plan is supplied")
     group.add_argument("--prepare-only", action="store_true", help="stop after narration and await reviewed visuals")
     group.add_argument("--fresh-job", help="start one explicitly named new job (private trial)")
+    parser.add_argument("--recover-private-job", action="store_true",
+                        help="allow safe recovery of the named private export-only job")
     args = parser.parse_args()
+    if args.recover_private_job and (
+        args.fresh_job is None or os.getenv("SKIP_UPLOAD") != "1"
+        or os.getenv("PRIVACY_STATUS") != "private"
+    ):
+        parser.error("Private recovery requires --fresh-job, SKIP_UPLOAD=1 and private visibility")
+    recovering = False
     try:
         fd = acquire()
     except BlockingIOError:
@@ -81,7 +130,10 @@ def main() -> None:
         if JOBS.is_symlink():
             sys.exit("Invalid jobs directory")
         job = JOBS / args.fresh_job
-        job.mkdir(mode=0o700)  # exclusive: a retry never overwrites a prior attempt
+        if args.recover_private_job:
+            recovering = recover_private_job(job)
+        if not recovering:
+            job.mkdir(mode=0o700)  # exclusive: a retry never overwrites a prior attempt
     else:
         JOBS.mkdir(exist_ok=True)
         if JOBS.is_symlink():
@@ -91,6 +143,8 @@ def main() -> None:
     os.environ.update(PIPELINE_LOCK_FD=str(fd), PIPELINE_JOB=job.name,
                       PYTHON=sys.executable, RESUME="1" if args.resume is not None else "0",
                       RESUME_VISUAL="1" if args.continue_visual is not None else "0",
+                      PRIVATE_RECOVERY="1" if recovering else "0",
+                      PRIVATE_CHECKPOINTS="1" if args.recover_private_job else "0",
                       PREPARE_ONLY="1" if args.prepare_only else "0")
     if args.resume is None and args.continue_visual is None:
         print(f"JOB_CREATED: {job.name}", flush=True)

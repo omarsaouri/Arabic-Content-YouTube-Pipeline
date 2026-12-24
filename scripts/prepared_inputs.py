@@ -29,14 +29,36 @@ def _read_regular(path: Path) -> bytes:
         os.close(fd)
 
 
-def _hashes(job: Path) -> dict[str, str]:
-    result = {name: hashlib.sha256(_read_regular(job / name)).hexdigest() for name in FILES}
+def write_atomic(path: Path, payload: dict) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False,
+                                     mode="w", encoding="utf-8") as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(payload, f, ensure_ascii=False, indent=2, allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(tmp, path)
+            directory = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def validate_critique(job: Path, idea_hash: str, script_hash: str) -> None:
     critique = json.loads(_read_regular(job / "script_critique.json"))
     if not isinstance(critique, dict) or critique.get("passed") is not True or critique.get("failing_axes") != []:
         raise ValueError("Prepared script critique has not passed")
-    if (critique.get("script_sha256") != result["script.json"]
-            or critique.get("idea_sha256") != result["idea.json"]):
+    if (critique.get("script_sha256") != script_hash
+            or critique.get("idea_sha256") != idea_hash):
         raise ValueError("Passing critique belongs to different script or idea")
+
+
+def _hashes(job: Path) -> dict[str, str]:
+    result = {name: hashlib.sha256(_read_regular(job / name)).hexdigest() for name in FILES}
+    validate_critique(job, result["idea.json"], result["script.json"])
     return result
 
 
@@ -79,5 +101,9 @@ if __name__ == "__main__":
         save(WORK)
     elif sys.argv[1:] == ["validate"]:
         validate(WORK)
+    elif sys.argv[1:] == ["validate-critique"]:
+        idea, script = (hashlib.sha256(_read_regular(WORK / name)).hexdigest()
+                        for name in ("idea.json", "script.json"))
+        validate_critique(WORK, idea, script)
     else:
-        raise SystemExit("Use save or validate")
+        raise SystemExit("Use save, validate or validate-critique")

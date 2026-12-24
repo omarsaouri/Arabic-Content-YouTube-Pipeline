@@ -28,4 +28,4 @@ PYTHON="$TOOLCHAIN/bin/python"
 "$PROJECT_DIR/scripts/doctor.sh" --offline || exit 1
 
 mkdir -p logs state
-exec "$PYTHON" scripts/jobs.py "$@" 2>>"logs/$(date +%F).log"
+exec "$PYTHON" scripts/jobs.py "$@" 9>&2 2>>"logs/$(date +%F).log"
