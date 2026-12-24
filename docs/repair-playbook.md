@@ -264,7 +264,10 @@ marked as examples.
   record no charge. Paid web search remains disabled pending a verified price
   ceiling, so research requests retain their subscription requirement.
 - Check: `scripts/doctor.sh --offline` uses stubbed HTTPS and a temporary ledger
-  for the judge, credential, cutoff and unknown-charge cases. Account access
-  is checked on the Mac when fallback is needed.
+  for the judge, credential, cutoff and unknown-charge cases. Online
+  `scripts/doctor.sh` checks access with a model metadata GET and sends no
+  generation request. Fix a missing or rejected key in the local `.env`.
+- If the judge reports `account_total_unverified`, record the verified OpenAI
+  account total for the current calendar month before resuming the saved job.
 - Rollback: revert the adapter commit through the normal tested merge process
   and retain the ledger, including open reservations and unknown charges.

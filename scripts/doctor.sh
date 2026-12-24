@@ -163,6 +163,9 @@ if [ "${1:-}" != --offline ]; then
     else
         fail "package network unavailable; check runner network before online job"
     fi
+    if [ -x "$TOOLCHAIN/bin/python" ]; then
+        "$TOOLCHAIN/bin/python" "$PROJECT_DIR/scripts/openai_metered.py" || FAILURES=$((FAILURES + 1))
+    fi
 fi
 if [ "$FAILURES" -ne 0 ]; then
     printf 'FAIL: doctor found %s issue(s)\n' "$FAILURES"

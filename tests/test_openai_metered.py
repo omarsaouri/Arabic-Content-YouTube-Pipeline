@@ -29,6 +29,7 @@ class MeteredResponses(unittest.TestCase):
         self.requests = []
         self.subscriptions = []
         self.model_info = {"id": OPENAI_MODEL, "object": "model"}
+        self.http_status = 200
         self.response = {
             "model": OPENAI_MODEL,
             "status": "completed",
@@ -86,7 +87,7 @@ class MeteredResponses(unittest.TestCase):
 
     @property
     def status(self):
-        return 200
+        return self.http_status
 
     def getresponse(self):
         return self
@@ -150,6 +151,47 @@ class MeteredResponses(unittest.TestCase):
         with self.assertRaisesRegex(models.ModelError, "paid_api_adapter_unverified"):
             models.ask_json("fixture prompt")
         self.assertEqual(self.requests, [])
+
+    def test_access_check_uses_only_model_metadata(self):
+        with redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(openai_metered.check_model_access(self.env), 0)
+        self.assertIn(f"PASS: OpenAI model access ({OPENAI_MODEL})", log.getvalue())
+        self.assertEqual(self.requests, ["GET"])
+        self.assertFalse(self.ledger_path.exists())
+
+    def test_access_check_reports_sanitized_failures(self):
+        for status, expected in (
+            (401, "OpenAI rejected the key"),
+            (403, "pinned model is not accessible"),
+            (404, "pinned model is not accessible"),
+            (503, "OpenAI model lookup failed"),
+            (200, "network or TLS failure"),
+        ):
+            with self.subTest(status=status), redirect_stdout(io.StringIO()) as log:
+                self.http_status = status
+                self.model_info = OSError(KEY)
+                self.assertEqual(openai_metered.check_model_access(self.env), 1)
+                self.assertIn(expected, log.getvalue())
+                self.assertNotIn(KEY, log.getvalue())
+        self.assertEqual(self.requests, ["GET"] * 5)
+        self.env.unlink()
+        with redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(openai_metered.check_model_access(self.env), 1)
+        self.assertIn("missing or invalid OPENAI_API_KEY", log.getvalue())
+        self.assertEqual(self.requests, ["GET"] * 5)
+
+    def test_judge_cli_exits_with_snapshot_fix_without_generation(self):
+        (self.work / "writer.txt").write_text("claude")
+        for filename in ("script.json", "idea.json"):
+            (self.work / filename).write_text("{}")
+        with patch.object(critique_script.sys, "argv", ["critique_script.py"]):
+            with self.assertRaises(SystemExit) as exit_result:
+                critique_script.cli()
+        self.assertEqual(exit_result.exception.code,
+                         "FAIL: account_total_unverified: record this month's OpenAI total")
+        self.assertEqual(self.requests, ["GET"])
+        self.assertEqual(self.charges(), [])
+        self.assertFalse((self.work / "script_critique.json").exists())
 
     def test_research_fails_closed_without_a_priced_tool_route(self):
         with self.assertRaisesRegex(models.ModelError, "paid_api_research_unmetered"):

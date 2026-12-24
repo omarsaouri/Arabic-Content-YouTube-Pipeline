@@ -12,7 +12,7 @@ import pathlib
 import statistics
 import sys
 
-from models import ask_json
+from models import ModelError, ask_json
 
 from prepared_inputs import write_atomic
 from config import WORK
@@ -271,8 +271,17 @@ def _self_check() -> None:
     print("critique_script self-check ok")
 
 
-if __name__ == "__main__":
+def cli() -> None:
     if "--self-check" in sys.argv:
         _self_check()
     else:
-        main()
+        try:
+            main()
+        except ModelError as exc:
+            if str(exc) != "account_total_unverified":
+                raise
+            raise SystemExit("FAIL: account_total_unverified: record this month's OpenAI total") from None
+
+
+if __name__ == "__main__":
+    cli()

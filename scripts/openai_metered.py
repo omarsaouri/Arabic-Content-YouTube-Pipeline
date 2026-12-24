@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal, ROUND_CEILING
-from http.client import HTTPSConnection
+from http.client import HTTPException, HTTPSConnection
 import json
 from pathlib import Path
 import re
@@ -18,6 +18,12 @@ INPUT_TOKEN_CEILING = 272_000
 MAX_PROMPT_BYTES = 128_000
 CENT = Decimal("0.01")
 INSTRUCTIONS = "Return only the requested JSON object."
+
+
+class OpenAIHTTPError(RuntimeError):
+    def __init__(self, status: int):
+        super().__init__("openai_http_failure")
+        self.status = status
 
 
 def _read_key(path: Path) -> str | None:
@@ -43,7 +49,7 @@ def _request(method: str, path: str, key: str, body: dict | None = None) -> dict
         })
         response = connection.getresponse()
         if response.status != 200:
-            raise RuntimeError("openai_http_failure")
+            raise OpenAIHTTPError(response.status)
         data = json.loads(response.read())
         if not isinstance(data, dict):
             raise ValueError("openai_invalid_response")
@@ -96,14 +102,27 @@ class OpenAIMetered:
         self._key = _read_key(env_file)
         self.verified = False
 
-    def verify(self) -> None:
+    def verify(self) -> str | None:
+        """Check model metadata and return a safe diagnostic on failure."""
+        self.verified = False
         if self._key is None:
-            return
+            return "missing or invalid OPENAI_API_KEY in local .env"
         try:
             model = _request("GET", f"/v1/models/{OPENAI_MODEL}", self._key)
-            self.verified = model.get("id") == OPENAI_MODEL and model.get("object") == "model"
-        except Exception:
-            self.verified = False
+        except OpenAIHTTPError as exc:
+            if exc.status == 401:
+                return "HTTP 401: OpenAI rejected the key"
+            if exc.status in (403, 404):
+                return f"HTTP {exc.status}: pinned model is not accessible to this key"
+            return f"HTTP {exc.status}: OpenAI model lookup failed"
+        except (OSError, HTTPException):
+            return "network or TLS failure contacting api.openai.com"
+        except ValueError:
+            return "invalid model metadata response"
+        if model.get("id") != OPENAI_MODEL or model.get("object") != "model":
+            return "invalid model metadata response"
+        self.verified = True
+        return None
 
     def supports(self, prompt: str, research: bool) -> bool:
         # Web search carries separate charges and has no verified ceiling here.
@@ -134,3 +153,16 @@ class OpenAIMetered:
             "exact_usd": str(actual),
             "payload": _payload(data, self._key),
         }
+
+
+def check_model_access(env_file: Path) -> int:
+    failure = OpenAIMetered(env_file).verify()
+    if failure is not None:
+        print(f"FAIL: OpenAI model access ({OPENAI_MODEL}): {failure}")
+        return 1
+    print(f"PASS: OpenAI model access ({OPENAI_MODEL})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(check_model_access(Path(__file__).resolve().parents[1] / ".env"))

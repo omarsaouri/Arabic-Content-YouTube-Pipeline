@@ -527,6 +527,9 @@ def connect():
 import json
 from pathlib import Path
 from config import WORK
+class ModelError(RuntimeError):
+    pass
+
 def ask_json(prompt, research=False, record_writer=False, exclude=None):
     if research:
         candidate = json.loads(Path("fixture/idea.json").read_text())
