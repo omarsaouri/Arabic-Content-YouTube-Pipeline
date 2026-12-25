@@ -227,7 +227,7 @@ def main() -> None:
             raise ValueError(f"{key}: nonpositive frame duration")
         if key.startswith("sub"):
             out = build_story_clip(entry, plan["segments"][key])
-            print(f"  {key}: 10 word-timed visual moments for {duration:.2f}s")
+            print(f"  {key}: {len(plan['segments'][key])} word-timed visual moments for {duration:.2f}s")
             if key == REMINDER_KEY:
                 add_reminder_overlay(out, frames / FPS)
                 print(f"  {key}: composited subscribe/like reminder overlay")

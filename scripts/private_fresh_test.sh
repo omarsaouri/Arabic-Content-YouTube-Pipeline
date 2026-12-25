@@ -29,7 +29,7 @@ job="$("$PYTHON" scripts/private_trial_state.py)"
 receipt="$(mktemp state/private-test.XXXXXXXX)"
 trap 'rm -f "$receipt"' EXIT
 if [ ! -d "jobs/$job/studio" ]; then
-    if ! PRIVATE_TEST_AUTO_REVIEW=0 SKIP_UPLOAD=1 PRIVACY_STATUS=private \
+    if ! SKIP_UPLOAD=1 PRIVACY_STATUS=private \
             ./run_pipeline.sh --fresh-job "$job" --recover-private-job >"$receipt"; then
         cat "$receipt" >&2
         echo "FAIL: private trial $job did not export; rerun retains this identity" >&2
@@ -58,5 +58,5 @@ PY
 printf 'PRIVATE_TEST_JOB=%s\n' "$job"
 # Pending inserts require reconciliation. Confirmed inserts are recovered without
 # a second insert by upload_youtube.py; state is never cleared automatically.
-PRIVATE_TEST_AUTO_REVIEW=1 PRIVATE_TEST_JOB="$job" SKIP_UPLOAD=0 PRIVACY_STATUS=private \
+SKIP_UPLOAD=0 PRIVACY_STATUS=private \
     ./run_pipeline.sh --resume "$job"

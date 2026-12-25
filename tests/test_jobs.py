@@ -310,9 +310,7 @@ while :; do /bin/sleep .05; done
             self.assertEqual(first.returncode, 0)
 
     def test_preflight(self) -> None:
-        for settings in ({}, {"PRIVACY_STATUS": "public"}, {"SKIP_UPLOAD": "yes"},
-                         {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": "invented",
-                          "PRIVACY_STATUS": "private"}):
+        for settings in ({}, {"PRIVACY_STATUS": "public"}, {"SKIP_UPLOAD": "yes"}):
             result = subprocess.run([sys.executable, "scripts/jobs.py"], cwd=self.root,
                                     env={"PATH": str(self.root / "bin"), **settings},
                                     capture_output=True, timeout=5)
@@ -504,7 +502,11 @@ while :; do /bin/sleep .05; done
         # Composed fixture media is placeholder bytes. Keep the review control
         # real while substituting only its separate media measurement helper.
         with (self.root / "scripts/review_gate.py").open("a") as out:
-            out.write("\ncheck_export = lambda job, info: None  # fixture media only\n")
+            out.write("""
+def check_export(job, info):  # fixture media only
+    if Path("reject-export").exists():
+        raise ValueError("fixture measurement failed")
+""")
         # Substitute only the external adapter in the private fixture copy.
         adapter = self.root / "scripts/upload_youtube.py"
         code = adapter.read_text()
@@ -573,10 +575,12 @@ for f in ("grid.png", "final_video.mp4", "visual_attribution.json", "timeline.js
         self.assertTrue((job / "writer.txt").is_file())
         self.assertTrue((job / "studio/manifest.json").is_file())
         self.assertFalse((self.root / "inserts").exists())
+        (self.root / "reject-export").touch()
         with self.launch("--resume", job.name) as p:
             _, err = p.communicate(timeout=10)
             self.assertNotEqual(p.returncode, 0, err)
         self.assertFalse((self.root / "inserts").exists())
+        (self.root / "reject-export").unlink()
         private, public = make_test_key(self.root)
         reviewer_dir = self.root / "reviewers"
         reviewer_dir.mkdir()

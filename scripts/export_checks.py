@@ -48,11 +48,11 @@ def captions_match(job: Path, timeline: list[dict]) -> None:
         raise ValueError("Caption highlight timings differ from original words")
 
 
-def distinct_frames(raw: bytes) -> None:
-    if len(raw) != 10 * FRAME_SIZE:
+def distinct_frames(raw: bytes, count: int = 10) -> None:
+    if len(raw) != count * FRAME_SIZE:
         raise ValueError("Missing sampled story frames")
     frames = [raw[i:i + FRAME_SIZE] for i in range(0, len(raw), FRAME_SIZE)]
-    if len(set(frames)) != 10:
+    if len(set(frames)) != count:
         raise ValueError("Repeated sampled story frame")
     for a, b in zip(frames, frames[1:]):
         difference = sum(abs(x - y) for x, y in zip(a, b)) / FRAME_SIZE
@@ -103,17 +103,19 @@ def check_export(job: Path, info: dict) -> None:
     peak = re.search(r"max_volume:\s*(-?[\d.]+) dB", volume)
     if not mean or not peak or not -35 <= float(mean.group(1)) <= -10 or float(peak.group(1)) > 0:
         raise ValueError("Audio volume outside review range or unmeasurable")
+    segments = json.loads((job / "visual_plan.json").read_text(encoding="utf-8"))["segments"]
     for entry in timeline:
         if entry["key"] not in STORY_KEYS:
             continue
         start, length = float(entry["start"]), float(entry["duration"])
         if length < 40:
-            raise ValueError("Story segment too short for ten visual moments")
-        # Sample bin centres. Shot starts are quantized to spoken words near each
-        # bin boundary; sampling on a boundary could count the preceding shot twice.
-        half_bin = length / 20
-        raw = command(["ffmpeg", "-v", "error", "-ss", f"{start + half_bin:.3f}",
-                       "-i", str(video), "-t", f"{length - half_bin:.3f}",
-                       "-vf", f"fps=10/{length:.6f},scale=64:36,format=gray",
-                       "-frames:v", "10", "-f", "rawvideo", "-"]).stdout
-        distinct_frames(raw)
+            raise ValueError("Story segment too short for its visual moments")
+        # One exact frame from the middle of each planned moment. Shot starts move at
+        # most length/25 to reach a word, less than half a moment. ffmpeg's fps filter
+        # rounds sample times and could return the same shot twice.
+        count = len(segments[entry["key"]])
+        wanted = "+".join(f"eq(n\\,{round((i + .5) * length / count * rate)})" for i in range(count))
+        raw = command(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", str(video),
+                       "-t", f"{length:.3f}", "-vf", f"select={wanted},scale=64:36,format=gray",
+                       "-fps_mode", "passthrough", "-f", "rawvideo", "-"]).stdout
+        distinct_frames(raw, count)

@@ -271,3 +271,28 @@ marked as examples.
   account total for the current calendar month before resuming the saved job.
 - Rollback: revert the adapter commit through the normal tested merge process
   and retain the ledger, including open reservations and unknown charges.
+
+## Claude fails every night until someone signs in (likely cause, 25 Dec 2026)
+
+- Symptom: every run stops at the first `claude` call, exit 1. In Oct-Nov 2026
+  stdout and stderr were both empty; 30 of 30 October runs failed.
+- Likely cause, not proven: the subscription sign-in expired. `claude -p` prints
+  "this sign-in ends between ..." when the date is near. The streak ended on
+  7 November with no commit in between.
+- Remedy: the owner runs `claude auth login`, then rerun the job.
+- Check: `jobs/<job>/model_failures.jsonl` holds the exit code and redacted output.
+
+## Commons search looks empty (observed, 25 Dec 2026)
+
+- Symptom: no archive photos for famous subjects.
+- Exact error: HTTP 200 with `cirrussearch-too-busy-error` in the body.
+- Cause: the error body has no `query` key and was read as zero results.
+- Fix: three attempts with backoff, then the segment uses generated scenes and
+  the log says `Commons photos skipped`.
+
+## Export check reports no visual change on a good video (observed, 25 Dec 2026)
+
+- Exact error: `ValueError: Story segment has no substantial visual change`.
+- Cause: ffmpeg's `fps` filter rounded sample times and returned one shot twice.
+- Fix: select the exact middle frame of each planned moment.
+- Check: `scripts/export_checks.py` passes on the job; a truly still segment fails.

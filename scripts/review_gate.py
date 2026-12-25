@@ -84,14 +84,9 @@ def require_review(job: Path, info: dict) -> None:
 
 
 def require_insert_review(job: Path, info: dict) -> None:
-    """Allow deterministic checks only for one explicitly named private test resume."""
-    mode = os.getenv("PRIVATE_TEST_AUTO_REVIEW", "0")
-    if mode == "0":
+    """Private uploads need the measured checks. Any other visibility needs the signed review."""
+    if os.getenv("PRIVACY_STATUS") != "private":
         require_review(job, info)
         return
-    if (mode != "1" or os.getenv("PRIVATE_TEST_JOB") != job.name
-            or os.getenv("PRIVACY_STATUS") != "private"
-            or os.getenv("SKIP_UPLOAD", "0") != "0"):
-        raise ValueError("Private test review requires exact job, private visibility and upload enabled")
     verify(job / "studio", info)
     check_export(job, info)

@@ -1,6 +1,7 @@
-"""Local, conservative OpenAI spending ledger for all channel work.
+"""Local, conservative OpenAI spending ledger for this project's own calls.
 
-A verified shared account usage snapshot is required before any API spend.
+The key is shared with other work, so an account total is optional. A call whose
+cost is unknown counts at its reserved maximum, never as zero.
 """
 from __future__ import annotations
 
@@ -8,10 +9,12 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from pathlib import Path
 import sqlite3
+import sys
 from zoneinfo import ZoneInfo
 
 LEDGER = Path("state/model_usage.sqlite")
 LIMIT_CENTS = 15000
+WARN_CENTS = 10500
 CATEGORIES = ("setup", "production", "retry", "other")
 
 
@@ -193,22 +196,26 @@ class Ledger:
                 return False
             snapshot = self.db.execute("SELECT external_cents FROM snapshots WHERE month=?",
                                        (month,)).fetchone()
-            if snapshot is None:
-                raise SpendingUnavailable("account_total_unverified")
             hold = self.db.execute("SELECT 1 FROM spending_holds WHERE month=? AND cleared=0 LIMIT 1",
                                    (month,)).fetchone()
             if hold:
                 raise SpendingUnavailable("spending_hold")
-            unknown = self.db.execute("SELECT 1 FROM charges WHERE month=? AND amount_cents IS NULL LIMIT 1",
+            unknown = self.db.execute("SELECT 1 FROM charges WHERE month=? AND amount_cents IS NULL "
+                                      "AND ceiling_cents IS NULL LIMIT 1",
                                       (month,)).fetchone()
             if unknown:
                 raise SpendingUnavailable("unknown_cost")
             uncovered = sum(charge_cents(*charge) for charge in self.db.execute(
-                "SELECT amount_cents, exact_usd FROM charges WHERE month=? AND covered=0", (month,)))
+                "SELECT COALESCE(amount_cents, ceiling_cents), exact_usd FROM charges "
+                "WHERE month=? AND covered=0", (month,)))
             pending = self.db.execute("SELECT COALESCE(SUM(ceiling_cents), 0) FROM reservations "
                                       "WHERE month=?", (month,)).fetchone()[0]
-            if snapshot[0] + uncovered + pending + ceiling > LIMIT_CENTS:
+            total = (snapshot[0] if snapshot else 0) + uncovered + pending + ceiling
+            if total > LIMIT_CENTS:
                 raise SpendingUnavailable("monthly_api_cutoff")
+            if total > WARN_CENTS:
+                print(f"WARNING: API spend with reservations is ${total / 100:.2f} "
+                      f"of ${LIMIT_CENTS / 100:.0f} this month", file=sys.stderr)
             self.db.execute("INSERT INTO reservations VALUES (?, ?, ?)", (event_id, month, ceiling))
             self.db.execute("COMMIT")
             return True

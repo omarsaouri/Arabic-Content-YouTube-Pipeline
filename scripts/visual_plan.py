@@ -1,4 +1,4 @@
-"""Validate a job's human-sourced, word-timed visual plan before any rendering."""
+"""Validate a job's word-timed visual plan before any rendering."""
 from __future__ import annotations
 
 import hashlib
@@ -16,6 +16,9 @@ LICENSES = ({"CC0-1.0", "Public Domain"} |
             {f"CC-BY-{v}" for v in ("2.0", "2.5", "3.0", "4.0")} |
             {f"CC-BY-SA-{v}" for v in ("2.0", "2.5", "3.0", "4.0")})
 FPS = 30
+MIN_IMAGES = 5          # different pictures per segment in an automatic plan
+MOMENTS = range(8, 11)  # visual changes per segment
+AUTO_SOURCE = "Wikimedia Commons metadata and labelled generated scenes"
 
 
 def digest(path: Path) -> str:
@@ -56,7 +59,7 @@ def validate(job: Path, timeline: list[dict]) -> dict:
     plan = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(plan, dict) or plan.get("schema") != 1 or not isinstance(plan.get("segments"), dict):
         raise ValueError("Invalid visual plan schema")
-    if "auto_source" in plan and (plan.get("auto_source") != "Wikimedia Commons metadata"
+    if "auto_source" in plan and (plan.get("auto_source") != AUTO_SOURCE
             or plan.get("script_sha256") != digest(job / "script.json")
             or plan.get("timeline_sha256") != digest(job / "timeline.json")):
         raise ValueError("Automated visual plan no longer matches script or timing")
@@ -74,8 +77,11 @@ def validate(job: Path, timeline: list[dict]) -> dict:
         entry = entries[key]
         words = entry.get("words", [])
         shots = plan["segments"][key]
-        if not isinstance(shots, list) or len(shots) != 10 or len(words) < 10:
-            raise ValueError(f"{key}: exactly ten shots and at least ten timed words required")
+        if not isinstance(shots, list) or len(shots) not in MOMENTS or len(words) < len(shots):
+            raise ValueError(f"{key}: eight to ten shots and as many timed words required")
+        if "auto_source" in plan and len({s.get("sha256") for s in shots
+                                          if isinstance(s, dict) and s.get("sha256")}) < MIN_IMAGES:
+            raise ValueError(f"{key}: fewer than {MIN_IMAGES} different images")
         previous_index = -1
         duration = float(entry["duration"])
         if duration < 40 or abs(duration - (float(entry["end"]) - float(entry["start"]))) > .02:
@@ -98,7 +104,7 @@ def validate(job: Path, timeline: list[dict]) -> dict:
             if i == 0:
                 if index != 0 or offset > 1.5:
                     raise ValueError(f"{key}: first shot must begin at first word")
-            elif abs(offset - i * duration / 10) > duration / 25:
+            elif abs(offset - i * duration / len(shots)) > duration / 25:
                 raise ValueError(f"{key}: shot {i} misses its narration window")
             kind = shot.get("kind")
             if kind not in ("image", "detail", "text"):
@@ -106,11 +112,20 @@ def validate(job: Path, timeline: list[dict]) -> dict:
             source = shot.get("source")
             if not isinstance(source, dict):
                 raise ValueError(f"{key}: source record missing")
-            for field in ("url", "title", "creator", "credit", "license", "license_url", "claim"):
-                _text(source.get(field), f"source {field}")
-            if not source["url"].startswith("https://") or not source["license_url"].startswith("https://"):
+            if source.get("generated") is True:
+                # Generated scenes carry their own label so they can never pass as archive photos.
+                if set(source) != {"generated", "tool", "prompt", "claim"} or kind == "text":
+                    raise ValueError(f"{key}: invalid generated source record")
+                for field in ("tool", "prompt", "claim"):
+                    _text(source[field], f"source {field}")
+            else:
+                for field in ("url", "title", "creator", "credit", "license", "license_url", "claim"):
+                    _text(source.get(field), f"source {field}")
+            if source.get("generated") is True:
+                pass
+            elif not source["url"].startswith("https://") or not source["license_url"].startswith("https://"):
                 raise ValueError(f"{key}: source and license URLs must use HTTPS")
-            if source["license"] not in LICENSES:
+            if source.get("generated") is not True and source["license"] not in LICENSES:
                 raise ValueError(f"{key}: unsupported license")
             if kind == "text":
                 value = _text(shot.get("text"), "sourced card text")
@@ -162,7 +177,7 @@ def validate(job: Path, timeline: list[dict]) -> dict:
                 raise ValueError(f"{key}: repeated visual content")
             fingerprints.add(fingerprint)
         if key not in grid:
-            raise ValueError(f"{key}: a licensed archive image is needed for the grid")
+            raise ValueError(f"{key}: an image is needed for the grid")
     return {"schema": 1, "plan_sha256": digest(path), "sources": sources, "grid": grid,
             "shots": [{"segment": key, "id": shot["id"], "kind": shot["kind"],
                        "word_index": shot["word_index"], "word_start": entries[key]["words"][shot["word_index"]]["start"],

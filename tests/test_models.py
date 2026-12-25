@@ -60,6 +60,37 @@ class Models(unittest.TestCase):
                 self.assertIn("failure=" + reason, log.getvalue())
             self.assertNotIn("sensitive", log.getvalue())
 
+    def test_failure_evidence_is_kept_redacted_and_private(self) -> None:
+        def fail(cmd: list, **kwargs: object) -> subprocess.CompletedProcess:
+            if "auth" in cmd or "login" in cmd:
+                return self.fake(cmd, **kwargs)
+            return subprocess.CompletedProcess(
+                cmd, 1, json.dumps({"result": "usage limit reached for a@b.com", "session_id": "x"}),
+                "token " + "A" * 40)
+
+        with patch("models.subprocess.run", side_effect=fail), redirect_stderr(io.StringIO()):
+            with self.assertRaises(models.ModelError):
+                models.ask_json("fixture prompt", exclude="codex")
+        path = models.WORK / "model_failures.jsonl"
+        row = json.loads(path.read_text().splitlines()[0])
+        self.assertEqual((row["exit"], row["reason"], row["provider"]), (1, "limit", "claude"))
+        self.assertIn("usage limit reached", row["stdout"])
+        self.assertNotIn("a@b.com", path.read_text())
+        self.assertNotIn("A" * 40, path.read_text())
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_images_report_what_arrived(self) -> None:
+        def draw(cmd: list, **kwargs: object) -> subprocess.CompletedProcess:
+            self.assertFalse(set(kwargs["env"]) & {"OPENAI_API_KEY"})
+            if "login" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "Logged in using ChatGPT", "")
+            Path(cmd[cmd.index("-C") + 1], "scene0.png").write_bytes(b"x")
+            return subprocess.CompletedProcess(cmd, 0, "done", "")
+
+        with patch("models.subprocess.run", side_effect=draw):
+            paths = models.make_images(["one", "two"], "style", models.WORK)
+        self.assertEqual([p is not None for p in paths], [True, False])
+
     def test_failed_status_and_empty_output(self) -> None:
         def empty(cmd: list, **kwargs: object) -> subprocess.CompletedProcess:
             if "auth" in cmd:
@@ -185,8 +216,11 @@ class Models(unittest.TestCase):
             with self.assertRaisesRegex(models.ModelError, "paid_api_cost_unknown"):
                 models.ask_json("fixture prompt")
             self.errors = ["429", "429"]
-            with self.assertRaisesRegex(models.ModelError, "unknown_cost"):
+            with self.assertRaisesRegex(models.ModelError, "paid_api_cost_unknown"):
                 models.ask_json("fixture prompt")
+            with Ledger(ledger_path) as ledger:
+                with self.assertRaisesRegex(models.SpendingUnavailable, "monthly_api_cutoff"):
+                    ledger.reserve("next", month_now(), "138.01")
 
     def test_actual_judge_entry_after_fake_api_writer(self) -> None:
         class FakeMetered:

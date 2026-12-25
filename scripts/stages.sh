@@ -174,7 +174,7 @@ if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ] && ! has_saved_output prepared_
     CURRENT_STEP="network-wait"
     progress "START: network-wait"
     for i in $(seq 1 10); do
-        curl -fsS --max-time 3 https://api.anthropic.com >/dev/null 2>&1 && break
+        curl -sS --max-time 3 https://api.anthropic.com >/dev/null 2>&1 && break
         sleep 3
     done
     progress "DONE: network-wait"

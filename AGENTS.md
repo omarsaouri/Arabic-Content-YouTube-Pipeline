@@ -1,8 +1,8 @@
 # Arabic Content Pipeline — agent instructions
 
-Read the active OMA-2 mission and the current task before work. They hold changing
-account, model, session, budget and launch decisions. Keep this file stable.
-Order prompts as fixed rules, project rules, task, then changing data.
+`hustle-hub-prompt.md` in the main checkout holds the owner's settled decisions
+(D1-D21) and phases. Paperclip and its OMA missions are retired. Keep this file
+stable. Order prompts as fixed rules, project rules, task, then changing data.
 
 ## Setup and checks
 
@@ -40,9 +40,10 @@ Record a fixed problem and its doctor check in the playbook.
 - Never commit secrets. Check `git status` before commits. No public upload
   until the owner writes exactly "approved for launch"; never alter historical
   uploads without separate authorization.
-- Do not restore the production schedule until a full private run and actual
-  result review pass. Only the Pipeline Engineer merges tested work to master
-  with Chief authorization. Follow the mission's deployment blackout.
+- Work on a branch in a worktree under `.worktrees/`. Merge to master only after
+  the tests and doctor pass, and never from 01:30 until the nightly run ends.
+- Private uploads need the measured checks in `export_checks.py`. Any other
+  visibility needs the signed review and the owner's approval.
 - Preserve the locked job's scoped Mac sleep protection. Runner agents never
   change machine power settings. No live upload belongs in the runner.
 
@@ -62,6 +63,4 @@ the error needs full output. Keep telemetry and global installs off.
   guidance; active mission and this file supersede conflicting old policy.
 - `docs/repair-playbook.md`: repair symptoms and exact fixes. Search first.
 - `docs/pre-upload-review.md`: private media review and upload checks.
-- `docs/oma-18-private-visuals.md`: explicit private-trial procedure.
-- Active Paperclip task and OMA-2 mission: changing schedules, models, accounts,
-  cost controls, permissions and current handover.
+- `docs/oma-*.md`: historical notes; this file wins on any conflict.

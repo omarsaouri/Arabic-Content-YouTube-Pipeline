@@ -180,31 +180,26 @@ class MeteredResponses(unittest.TestCase):
         self.assertIn("missing or invalid OPENAI_API_KEY", log.getvalue())
         self.assertEqual(self.requests, ["GET"] * 5)
 
-    def test_judge_cli_exits_with_snapshot_fix_without_generation(self):
+    def test_judge_needs_no_hand_entered_account_total(self):
         (self.work / "writer.txt").write_text("claude")
-        for filename in ("script.json", "idea.json"):
-            (self.work / filename).write_text("{}")
-        with patch.object(critique_script.sys, "argv", ["critique_script.py"]):
-            with self.assertRaises(SystemExit) as exit_result:
-                critique_script.cli()
-        self.assertEqual(exit_result.exception.code,
-                         "FAIL: account_total_unverified: record this month's OpenAI total")
-        self.assertEqual(self.requests, ["GET"])
-        self.assertEqual(self.charges(), [])
-        self.assertFalse((self.work / "script_critique.json").exists())
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(critique_script.judge("fixture prompt"), {"ok": True})
+        self.assertEqual(self.requests, ["GET", "POST"])
 
     def test_research_fails_closed_without_a_priced_tool_route(self):
         with self.assertRaisesRegex(models.ModelError, "paid_api_research_unmetered"):
             models.ask_json("fixture prompt", research=True)
         self.assertEqual(self.requests, [])
 
-    def test_missing_usage_blocks_repeat_generation(self):
+    def test_missing_usage_counts_at_the_reserved_maximum(self):
         self.fund()
         self.response.pop("usage")
         with self.assertRaisesRegex(models.ModelError, "paid_api_cost_unknown"):
             models.ask_json("fixture prompt")
-        with self.assertRaisesRegex(models.ModelError, "^unknown_cost$"):
-            models.ask_json("fixture prompt")
+        # 10.00 account total + 0.81 unknown call: 139.20 more would pass the $150 stop.
+        with Ledger(self.ledger_path) as ledger:
+            with self.assertRaisesRegex(models.SpendingUnavailable, "monthly_api_cutoff"):
+                ledger.reserve("next", self.month, "139.20")
         self.assertEqual(self.requests.count("POST"), 1)
         self.assertEqual(self.charges(), [("production", None, None)])
 

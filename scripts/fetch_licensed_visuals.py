@@ -1,7 +1,7 @@
-"""Build a conservative, job-bound Commons visual plan from narration and timing.
+"""Build a job-bound visual plan: licensed Commons photos plus labelled generated scenes.
 
-Commons metadata is evidence for the private trial, not a human rights or facts review.
-No partial plan is published if any segment lacks four suitable source images.
+Photos are used where Commons can prove the subject; generated scenes fill the rest.
+No partial plan is published if any segment lacks its images.
 """
 from __future__ import annotations
 
@@ -21,12 +21,16 @@ from PIL import Image, ImageChops, ImageStat, UnidentifiedImageError
 import requests
 
 from config import WORK
-from visual_plan import STORY_KEYS, digest, validate
+import scenes
+from visual_plan import AUTO_SOURCE, STORY_KEYS, digest, validate
 import visual_query
 
 API = "https://commons.wikimedia.org/w/api.php"
 UA = {"User-Agent": "ArabicContentPipeline/1.0 (licensed private documentary; contact: Commons file discussion)"}
 MAX_BYTES = 12_000_000
+MAX_PHOTOS = 2          # per segment; scenes keep one visual style
+SEARCH_ATTEMPTS = 3
+SEARCH_BACKOFF = 10
 IMAGE_CACHE_DIR = Path(".cache/pipeline/commons-images")
 IMAGE_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60
 GENERIC = visual_query.GENERIC_PLACE | {"the", "of"}
@@ -87,7 +91,14 @@ def candidate(page: dict, evidence: dict) -> tuple[str, dict, tuple[str, str] | 
         f"{title} {description}", flags=re.IGNORECASE)
         if name.casefold() not in GENERIC}
     place_tokens = {part.casefold() for part in place.split()}
-    if (any(not visual_query.whole(field, subject) or not visual_query.place_match(field, place)
+    if expected_year is None:
+        # An undated object: museum and site photos rarely repeat "<subject> in <place>".
+        words = {w for w in re.findall(r"[a-z]+", text)}
+        wanted = {w for name in (subject, place) for w in re.findall(r"[a-z]+", name.casefold())
+                  if len(w) > 2}
+        if not wanted <= words:
+            return None
+    elif (any(not visual_query.whole(field, subject) or not visual_query.place_match(field, place)
             or (expected_year is not None and expected_year not in
                 {int(token) for token in visual_query.YEAR.findall(field)})
             for field in (title, description))
@@ -120,6 +131,22 @@ def search(prompt: str, evidence: dict, session: requests.Session
     query = f"{evidence['subject_en']} {evidence['place_en']}"
     if evidence["event_year"] is not None:
         query += f" {evidence['event_year']}"
+    for attempt in range(1, SEARCH_ATTEMPTS + 1):
+        payload = _search_once(query, session)
+        # Commons reports overload as HTTP 200 with an error body, not as an empty result.
+        if "error" not in payload:
+            break
+        code = str(payload["error"].get("code", "unknown"))[:60]
+        print(f"Commons search attempt {attempt}/{SEARCH_ATTEMPTS}: {code}")
+        if attempt == SEARCH_ATTEMPTS:
+            raise ValueError(f"Commons search unavailable: {code}")
+        time.sleep(SEARCH_BACKOFF * attempt)
+    pages = payload.get("query", {}).get("pages", {})
+    return [item for page in sorted(pages.values(), key=lambda p: p.get("title", ""))
+            if (item := candidate(page, evidence))]
+
+
+def _search_once(query: str, session: requests.Session) -> dict:
     response = session.get(API, params={"action": "query", "format": "json", "generator": "search",
                                        "gsrsearch": query + " filetype:bitmap",
                                        "gsrnamespace": 6, "gsrlimit": 50, "prop": "imageinfo",
@@ -127,10 +154,7 @@ def search(prompt: str, evidence: dict, session: requests.Session
                                        "iiurlwidth": 1600},
                            headers=UA, timeout=25)
     response.raise_for_status()
-    pages = response.json().get("query", {}).get("pages", {})
-    found = [item for page in sorted(pages.values(), key=lambda p: p.get("title", ""))
-             if (item := candidate(page, evidence))]
-    return found
+    return response.json()
 
 
 def _decode_image(payload: bytes) -> Image.Image:
@@ -202,11 +226,41 @@ def distinct_halves(image: Image.Image) -> bool:
     return ImageStat.Stat(ImageChops.difference(a, b)).mean[0] >= 12
 
 
-def anchor(words: list[dict], index: int) -> str:
-    value = str(words[index]["text"])
-    if not value or len(value) > 200:
-        raise ValueError("Invalid timed word for visual anchor")
-    return value
+# Five pictures become eight moments: each full view once, plus three close-ups.
+SEQUENCE = ((0, False), (1, False), (1, True), (2, False), (3, False), (3, True),
+            (4, False), (0, True))
+
+
+def photos(sub: dict, client: requests.Session, cache: Path | None,
+           used: set[str]) -> list[tuple[Image.Image, dict]]:
+    """Up to MAX_PHOTOS proven photos. An unavailable archive is logged, not fatal."""
+    try:
+        found = search(sub["image_prompt_en"], sub.get("visual_evidence"), client)
+    except (requests.RequestException, ValueError) as exc:
+        print(f"Commons photos skipped: {type(exc).__name__}: {str(exc)[:120]}")
+        return []
+    chosen = []
+    for image_url, source, revision in found:
+        if len(chosen) == MAX_PHOTOS:
+            break
+        if source["url"] in used:
+            continue
+        try:
+            picture = download(image_url, client, cache_dir=cache, revision=revision)
+        except (requests.RequestException, ValueError):
+            continue
+        if distinct_halves(picture):
+            used.add(source["url"])
+            chosen.append((picture, source))
+    return chosen
+
+
+def word_at(words: list[dict], target: float, tolerance: float, previous: int) -> int:
+    possible = [i for i, word in enumerate(words)
+                if i > previous and abs(float(word["start"]) - target) <= tolerance]
+    if not possible:
+        raise ValueError("No distinct timed word near visual boundary")
+    return min(possible, key=lambda i: abs(float(words[i]["start"]) - target))
 
 
 def build(job: Path = WORK, session: requests.Session | None = None) -> dict:
@@ -221,85 +275,59 @@ def build(job: Path = WORK, session: requests.Session | None = None) -> dict:
     if set(STORY_KEYS) - entries.keys():
         raise ValueError("Missing story timing")
     client = session or requests.Session()
+    cache = IMAGE_CACHE_DIR if session is None else None
+    used: set[str] = set()
+    found = {key: photos(sub, client, cache, used)
+             for key, sub in zip(STORY_KEYS, script["subtopics"])}
+    seen = scenes.Seen()
+    for key in STORY_KEYS:
+        found[key] = [(p, s) for p, s in found[key] if seen.add(p)]
+    drawn = scenes.build(job, script, {k: scenes.PER_SEGMENT - len(found[k]) for k in STORY_KEYS}, seen)
     with tempfile.TemporaryDirectory(prefix=".licensed-", dir=job) as scratch:
         folder = Path(scratch)
         (folder / "visual_assets").mkdir()
         shutil.copyfile(job / "script.json", folder / "script.json")
         shutil.copyfile(job / "timeline.json", folder / "timeline.json")
-        plan = {"schema": 1, "auto_source": "Wikimedia Commons metadata",
+        plan = {"schema": 1, "auto_source": AUTO_SOURCE,
                 "script_sha256": digest(job / "script.json"),
                 "timeline_sha256": digest(job / "timeline.json"), "segments": {}}
-        used_urls: set[str] = set()
-        used_hashes: set[str] = set()
-        for number, key in enumerate(STORY_KEYS):
+        for key in STORY_KEYS:
             entry = entries[key]
-            words = entry["words"]
             duration = float(entry["duration"])
-            prompt = script["subtopics"][number]["image_prompt_en"]
-            evidence = script["subtopics"][number].get("visual_evidence")
-            candidates = search(prompt, evidence, client)
-            chosen: list[tuple[str, dict, str, int, int]] = []
-            for image_url, source, revision in candidates:
-                if source["url"] in used_urls:
-                    continue
-                try:
-                    picture = download(
-                        image_url, client, cache_dir=IMAGE_CACHE_DIR if session is None else None,
-                        revision=revision)
-                except (requests.RequestException, ValueError):
-                    continue
-                if not distinct_halves(picture):
-                    continue
-                target = folder / "visual_assets" / f"{key}-{len(chosen)}.jpg"
-                picture.save(target, "JPEG", quality=90)
-                sha = digest(target)
-                if sha in used_hashes:
-                    target.unlink()
-                    continue
-                used_urls.add(source["url"])
-                used_hashes.add(sha)
-                chosen.append((target.relative_to(folder).as_posix(), source, sha,
+            # Open and close on a scene; put photos in the middle as evidence.
+            pictures = drawn[key][:1] + found[key] + drawn[key][1:]
+            assets = []
+            for n, (picture, source) in enumerate(pictures):
+                target = folder / "visual_assets" / f"{key}-{n}.jpg"
+                picture.save(target, "JPEG", quality=92)
+                assets.append((target.relative_to(folder).as_posix(), source, digest(target),
                                picture.width, picture.height))
-                if len(chosen) == 4:
-                    break
-            if len(chosen) != 4:
-                raise ValueError(f"{key}: fewer than four relevant licensed archive images")
             shots = []
-            # Four real images and six materially different detail views.
-            sequence = [(0, None), (0, "left"), (0, "right"),
-                        (1, None), (1, "left"), (1, "right"),
-                        (2, None), (2, "left"), (3, None), (3, "right")]
-            for index, (which, detail) in enumerate(sequence):
-                path, source, sha, width, height = chosen[which]
-                target = float(entry["start"]) + index * duration / 10
-                tolerance = duration / 25
-                possible = [i for i, word in enumerate(words)
-                            if abs(float(word["start"]) - target) <= tolerance]
-                if index == 0:
-                    word_index = 0
-                elif possible:
-                    word_index = min(possible, key=lambda i: (abs(float(words[i]["start"]) - target), i))
-                else:
-                    raise ValueError(f"{key}: no word near visual boundary {index}")
-                if shots and word_index <= shots[-1]["word_index"]:
-                    raise ValueError(f"{key}: no distinct timed word for visual boundary {index}")
-                shot = {"id": f"{key}-moment-{index}", "kind": "image" if detail is None else "detail",
-                        "word_index": word_index, "asset": path, "sha256": sha, "source": source}
+            previous = -1
+            for index, (which, detail) in enumerate(SEQUENCE):
+                path, source, sha, width, height = assets[which]
+                previous = 0 if index == 0 else word_at(
+                    entry["words"], float(entry["start"]) + index * duration / len(SEQUENCE),
+                    duration / 25, previous)
+                shot = {"id": f"{key}-moment-{index}", "kind": "detail" if detail else "image",
+                        "word_index": previous, "asset": path, "sha256": sha, "source": source}
                 if detail:
-                    shot["crop"] = [0 if detail == "left" else width // 2, 0,
-                                    width // 2, height]
+                    w, h = width * 6 // 10, height * 6 // 10
+                    shot["crop"] = [(width - w) // 2, (height - h) // 3, w, h]
                 shots.append(shot)
             plan["segments"][key] = shots
-        candidate = folder / "visual_plan.json"
-        candidate.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        candidate_plan = folder / "visual_plan.json"
+        candidate_plan.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         validate(folder, timeline)
         if (job / "visual_assets").exists() or (job / "visual_assets").is_symlink():
             raise ValueError("Job visual assets already exist")
         os.replace(folder / "visual_assets", job / "visual_assets")
-        os.link(candidate, plan_path)
+        os.link(candidate_plan, plan_path)
+    total = sum(len(v) for v in found.values())
+    print(f"Visuals: {total} archive photos, {len(STORY_KEYS) * scenes.PER_SEGMENT - total} generated scenes")
     return validate(job, timeline)
 
 
 if __name__ == "__main__":
     result = build()
-    print(f"Licensed visual plan ready: {len(result['shots'])} timed moments")
+    print(f"Visual plan ready: {len(result['shots'])} timed moments")

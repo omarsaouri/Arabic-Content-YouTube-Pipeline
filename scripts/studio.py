@@ -45,8 +45,12 @@ def metadata(job: Path) -> dict:
     if json.loads(record.read_text(encoding="utf-8")) != validated:
         raise ValueError("Visual attribution no longer matches the plan or assets")
     credits = sorted({f"{shot['source']['credit']} ({shot['source']['license']}): {shot['source']['url']}"
-                      for shot in validated["shots"]})
-    description = script["description"] + "\n\nمصادر الصور والنصوص:\n" + "\n".join(credits)
+                      for shot in validated["shots"] if not shot["source"].get("generated")})
+    description = script["description"]
+    if any(shot["source"].get("generated") for shot in validated["shots"]):
+        description += "\n\nالمشاهد المرسومة في هذا الفيديو مولّدة بالذكاء الاصطناعي وليست صورًا تاريخية حقيقية."
+    if credits:
+        description += "\n\nمصادر الصور والنصوص:\n" + "\n".join(credits)
     if len(description.encode("utf-8")) > 5000:
         raise ValueError("Description plus required visual credits exceeds YouTube limit")
     return {"job": job.name, "topic": idea["topic"], "country": idea["country"],

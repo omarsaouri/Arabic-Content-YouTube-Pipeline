@@ -32,10 +32,10 @@ class AccountLedgerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ledger.record_charge("setup-1", self.month, "setup", "2.00")
 
-    def test_unknown_cost_and_missing_snapshot_fail_closed(self) -> None:
+    def test_unknown_cost_counts_at_maximum_and_snapshot_is_optional(self) -> None:
         with Ledger(self.path) as ledger:
-            with self.assertRaisesRegex(SpendingUnavailable, "account_total_unverified"):
-                ledger.reserve("call", self.month, "1.00")
+            self.assertTrue(ledger.reserve("no-snapshot", self.month, "1.00"))
+            ledger.settle("no-snapshot", self.month, "production", "0.10")
             ledger.record_charge("unpriced", self.month, "setup", None)
             ledger.reconcile(self.month, "0.00")
             with self.assertRaisesRegex(SpendingUnavailable, "unknown_cost"):
@@ -43,8 +43,10 @@ class AccountLedgerTests(unittest.TestCase):
             ledger.record_charge("unpriced", self.month, "setup", "0.50")
             ledger.reserve("call", self.month, "1.00")
             ledger.settle("call", self.month, "production", None)
-            with self.assertRaisesRegex(SpendingUnavailable, "unknown_cost"):
-                ledger.reserve("next", self.month, "1.00")
+            # An unpriced call counts at its $1.00 maximum: 0.10 + 0.50 + 1.00 used.
+            with self.assertRaisesRegex(SpendingUnavailable, "monthly_api_cutoff"):
+                ledger.reserve("next", self.month, "148.41")
+            self.assertTrue(ledger.reserve("next", self.month, "148.40"))
 
     def test_cutoff_and_concurrent_reservations(self) -> None:
         with Ledger(self.path) as ledger:

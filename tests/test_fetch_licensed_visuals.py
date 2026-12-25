@@ -4,6 +4,7 @@ from copy import deepcopy
 import io
 import json
 from pathlib import Path
+import random
 import tempfile
 import unittest
 import subprocess
@@ -12,6 +13,7 @@ from unittest.mock import patch
 from PIL import Image
 
 import fetch_licensed_visuals as visuals
+import scenes
 import generate_script
 import studio
 from build_zoom_clips import shot_command
@@ -83,6 +85,7 @@ class LicensedVisuals(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.job = Path(folder.name)
         script = {"subtopics": [{"image_prompt_en": f"fortress in {place} archival photograph",
+                 "narration": f"story about {place}",
                  "visual_evidence": {"subject_en": "fortress", "place_en": place,
                                      "event_year": None}} for place in self.PLACES]}
         self.job.joinpath("script.json").write_text(json.dumps(script))
@@ -94,6 +97,27 @@ class LicensedVisuals(unittest.TestCase):
                                            "end": start + n + .5} for n in range(50)]})
         self.job.joinpath("timeline.json").write_text(json.dumps(timeline, ensure_ascii=False))
 
+        self.draws = 0
+        prompts = {f"sub{i}": [f"scene {n} of segment {i} with boats and workers" for n in range(5)]
+                   for i in range(8)}
+        for p in (patch.object(scenes, "ask_json", return_value={"segments": prompts}),
+                  patch.object(scenes, "make_images", self.draw),
+                  patch.object(visuals, "SEARCH_BACKOFF", 0)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def draw(self, prompts, style, folder):
+        paths = []
+        for i, _ in enumerate(prompts):
+            self.draws += 1
+            small = Image.new("L", (32, 18))
+            rng = random.Random(self.draws)
+            small.putdata([rng.randrange(256) for _ in range(32 * 18)])
+            path = folder / f"scene{i}.png"
+            small.resize((1280, 720)).convert("RGB").save(path)
+            paths.append(path)
+        return paths
+
     def set_all_evidence(self, subject, place, year):
         script = json.loads((self.job / "script.json").read_text())
         for sub in script["subtopics"]:
@@ -102,21 +126,68 @@ class LicensedVisuals(unittest.TestCase):
                                       "event_year": year}
         (self.job / "script.json").write_text(json.dumps(script))
 
-    def test_full_plan_and_safe_rerun(self):
+    def test_full_plan_mixes_photos_and_labelled_scenes(self):
         result = visuals.build(self.job, Commons())
-        self.assertEqual(len(result["shots"]), 80)
-        self.assertEqual(len(result["sources"]), 32)
-        self.assertEqual(result["shots"][9]["word_index"], 45)
-        self.assertEqual(len(list((self.job / "visual_assets").glob("*.jpg"))), 32)
+        self.assertEqual(len(result["shots"]), 64)
+        self.assertEqual(len(result["sources"]), 40)
+        generated = [s for s in result["sources"].values() if s.get("generated")]
+        self.assertEqual(len(generated), self.draws)
+        self.assertGreaterEqual(len(generated), 24)
+        self.assertLess(len(generated), 40)
         from visual_plan import validate
         timeline = json.loads((self.job / "timeline.json").read_text())
+        plan = json.loads((self.job / "visual_plan.json").read_text())
+        for shot in plan["segments"]["sub0"]:
+            shot.update(asset=plan["segments"]["sub0"][0]["asset"],
+                        sha256=plan["segments"]["sub0"][0]["sha256"])
+        (self.job / "visual_plan.json").write_text(json.dumps(plan))
+        with self.assertRaisesRegex(ValueError, "fewer than 5 different"):
+            validate(self.job, timeline)
         (self.job / "script.json").write_text('{"changed": true}')
         with self.assertRaisesRegex(ValueError, "no longer matches"):
             validate(self.job, timeline)
 
+    def test_busy_search_is_an_error_not_an_empty_result(self):
+        class Busy(Commons):
+            def get(self, url, **kwargs):
+                self.searches += 1
+                return Response({"error": {"code": "cirrussearch-too-busy-error"}})
+        client = Busy()
+        evidence = {"subject_en": "fortress", "place_en": "Lisbon", "event_year": None}
+        with self.assertRaisesRegex(ValueError, "too-busy"):
+            visuals.search("fortress in Lisbon archive", evidence, client)
+        self.assertEqual(client.searches, 3)
+
+    def test_undated_object_matches_without_exact_phrase(self):
+        page = next(iter(Commons().get(visuals.API).json()["query"]["pages"].values()))
+        page["title"] = "File:Giza Khufu solar ship 02.jpg"
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]["value"] = "Reconstructed ship, museum"
+        ship = {"subject_en": "Khufu ship", "place_en": "Giza", "event_year": None}
+        self.assertIsNotNone(visuals.candidate(page, ship))
+        self.assertIsNone(visuals.candidate(page, {**ship, "place_en": "Lisbon"}))
+
+    def test_saved_scenes_are_reused_and_one_can_be_redone(self):
+        with patch.object(visuals, "validate", side_effect=ValueError("stop before publish")):
+            with self.assertRaisesRegex(ValueError, "stop before publish"):
+                visuals.build(self.job, Commons(missing_credit=True))
+        self.assertEqual(self.draws, 40)
+        (self.job / "scenes/sub3-2.png").unlink()
+        visuals.build(self.job, Commons(missing_credit=True))
+        self.assertEqual(self.draws, 41)
+
+    def test_duplicate_scenes_and_sacred_prompts_are_refused(self):
+        seen = scenes.Seen()
+        self.assertTrue(seen.add(Image.new("RGB", (1280, 720), (90, 90, 90))))
+        self.assertFalse(seen.add(Image.new("RGB", (1280, 720), (92, 92, 92))))
+        prompts = {f"sub{i}": ["a wide view of the harbour at dawn"] * 5 for i in range(8)}
+        scenes.validate_prompts({"segments": prompts})
+        prompts["sub4"][0] = "the Prophet standing near the harbour"
+        with self.assertRaisesRegex(ValueError, "sacred"):
+            scenes.validate_prompts({"segments": prompts})
+
     def test_real_detail_render(self):
         visuals.build(self.job, Commons())
-        shot = json.loads((self.job / "visual_plan.json").read_text())["segments"]["sub0"][1]
+        shot = json.loads((self.job / "visual_plan.json").read_text())["segments"]["sub0"][2]
         output = self.job / "detail.mp4"
         subprocess.run(shot_command(shot, self.job, 30, output),
                        capture_output=True, check=True, timeout=90)
@@ -126,16 +197,17 @@ class LicensedVisuals(unittest.TestCase):
         self.assertEqual(probe.stdout.strip(), "30")
         with self.assertRaisesRegex(ValueError, "already exists"):
             visuals.build(self.job, Commons())
-        self.assertEqual(len(list((self.job / "visual_assets").glob("*.jpg"))), 32)
+        self.assertEqual(len(list((self.job / "visual_assets").glob("*.jpg"))), 40)
 
-    def test_missing_rights_or_images_never_publish(self):
-        for client in (Commons(bad_license=True), Commons(missing=True),
-                       Commons(missing_credit=True)):
-            with self.subTest(client=client.__dict__):
-                with self.assertRaisesRegex(ValueError, "fewer than four"):
+    def test_unproven_photos_are_never_used_and_missing_scenes_hold(self):
+        def nothing(prompts, style, folder):
+            return [None] * len(prompts)
+        for client in (Commons(bad_license=True), Commons(missing_credit=True)):
+            with patch.object(scenes, "make_images", nothing):
+                with self.assertRaisesRegex(RuntimeError, "0 of 40 scenes"):
                     visuals.build(self.job, client)
-                self.assertFalse((self.job / "visual_plan.json").exists())
-                self.assertFalse((self.job / "visual_assets").exists())
+            self.assertFalse((self.job / "visual_plan.json").exists())
+            self.assertFalse((self.job / "visual_assets").exists())
 
     def test_reject_metadata_and_unsafe_subject(self):
         client = Commons()
@@ -187,18 +259,13 @@ class LicensedVisuals(unittest.TestCase):
                                      ("earthquake", "New York", 1755)):
             with self.subTest(year=year):
                 self.set_all_evidence(subject, place, year)
+                prompt = f"{subject} in {place} {year} archive photograph"
+                evidence = {"subject_en": subject, "place_en": place, "event_year": year}
                 for bad in ({"bad_year": 1531 if year == 1755 else 2021},
                             {"bad_subject": "skyline"}, {"bad_place": "London"},
-                            {"bad_place": place + " falls"}, {"missing": True},
-                            {"missing_credit": True}):
-                    with self.assertRaisesRegex(ValueError, "fewer than four"):
-                        visuals.build(self.job, Commons(**bad))
-                    self.assertFalse((self.job / "visual_plan.json").exists())
-                result = visuals.build(self.job, Commons())
-                self.assertEqual(len(result["shots"]), 80)
-                (self.job / "visual_plan.json").unlink()
-                import shutil
-                shutil.rmtree(self.job / "visual_assets")
+                            {"bad_place": place + " falls"}, {"missing_credit": True}):
+                    self.assertEqual(visuals.search(prompt, evidence, Commons(**bad)), [])
+                self.assertEqual(len(visuals.search(prompt, evidence, Commons())), 4)
 
     def test_complete_place_and_underscore_year(self):
         client = Commons()
@@ -237,7 +304,8 @@ class LicensedVisuals(unittest.TestCase):
 
     def test_commons_credit_survives_visual_plan_and_studio_export(self):
         plan = visuals.build(self.job, Commons())
-        self.assertEqual({source["credit"] for source in plan["sources"].values()},
+        self.assertEqual({source["credit"] for source in plan["sources"].values()
+                          if not source.get("generated")},
                          {"Archive Photographer / Commons"})
         (self.job / "visual_attribution.json").write_text(json.dumps(plan))
         (self.job / "idea.json").write_text(json.dumps({"topic": "قصة", "country": "المغرب",
@@ -253,6 +321,7 @@ class LicensedVisuals(unittest.TestCase):
             exported = studio.export(self.job)
         self.assertIn("Archive Photographer / Commons (CC-BY-4.0)",
                       exported["description"])
+        self.assertIn("مولّدة بالذكاء الاصطناعي", exported["description"])
         self.assertEqual((self.job / "studio" / "description.txt").read_text(),
                          exported["description"])
         self.assertEqual(json.loads((self.job / "studio" / "visual_attribution.json").read_text()),

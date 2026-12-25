@@ -205,9 +205,9 @@ class Upload(unittest.TestCase):
         self.assertFalse((self.job / "studio").exists())
 
     def test_review_absent_failed_stale_and_tampered(self) -> None:
-        studio.export(self.job)
+        self.info = studio.export(self.job)
         with self.assertRaises(RuntimeError):
-            yt.upload(self.job)
+            review_gate.require_review(self.job, self.info)
         self.assertFalse(self.ledger.exists())
         sign_fixture(self.job, self.private_key)
         review = self.job / "review"
@@ -217,30 +217,30 @@ class Upload(unittest.TestCase):
         failed["checks"]["visual_moments"]["status"] = "fail"
         evidence.write_text(json.dumps(failed))
         with self.assertRaises(ValueError):
-            yt.upload(self.job)
+            review_gate.require_review(self.job, self.info)
         evidence.write_text(original)
         report = review / "arabic.json"
         report.write_text('{"changed":true}')
         with self.assertRaises(ValueError):
-            yt.upload(self.job)
+            review_gate.require_review(self.job, self.info)
         sign_fixture(self.job, self.private_key)
         changed = json.loads(original)
         changed["manifest_sha256"] = "0" * 64
         evidence.write_text(json.dumps(changed))
         with self.assertRaises(ValueError):
-            yt.upload(self.job)
+            review_gate.require_review(self.job, self.info)
         evidence.write_text(original)
         signature = review / "signature.bin"
         valid_signature = signature.read_bytes()
         signature.write_bytes(b"tampered" + valid_signature)
         with self.assertRaises(ValueError):
-            yt.upload(self.job)
+            review_gate.require_review(self.job, self.info)
         signature.write_bytes(valid_signature)
         signed_change = json.loads(original)
         signed_change["reviewer"] = "producer"
         evidence.write_text(json.dumps(signed_change))
         with self.assertRaises(ValueError):
-            yt.upload(self.job)
+            review_gate.require_review(self.job, self.info)
         self.assertFalse(self.ledger.exists())
         yt.connect.assert_not_called()
 
@@ -256,46 +256,30 @@ class Upload(unittest.TestCase):
         self.request.next_chunk.assert_called_once_with(num_retries=0)
 
     def test_signed_but_insufficient_moments_still_holds(self) -> None:
-        studio.export(self.job)
+        info = studio.export(self.job)
         sign_fixture(self.job, self.private_key, moment_count=9)
         with self.assertRaises(ValueError):
-            yt.upload(self.job)
+            review_gate.require_review(self.job, info)
         self.assertFalse(self.ledger.exists())
         yt.connect.assert_not_called()
 
-    def test_explicit_private_test_uses_actual_export_checker(self) -> None:
+    def test_private_upload_uses_measured_checks_without_signature(self) -> None:
         studio.export(self.job)
-        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": self.job.name}), \
-             patch.object(review_gate, "check_export") as check:
-            yt.upload(self.job)
-            check.assert_called_once()
-        self.request.next_chunk.assert_called_once_with(num_retries=0)
-        self.assertEqual(yt.ledger()["first"]["stage"], "confirmed")
-
-    def test_private_test_rejects_wrong_job_and_failed_measurement(self) -> None:
-        studio.export(self.job)
-        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": "other"}):
-            with self.assertRaisesRegex(ValueError, "exact job"):
-                yt.upload(self.job)
-        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": self.job.name}), \
-             patch.object(review_gate, "check_export", side_effect=ValueError("bad frames")):
+        with patch.object(review_gate, "check_export", side_effect=ValueError("bad frames")):
             with self.assertRaisesRegex(ValueError, "bad frames"):
                 yt.upload(self.job)
         self.assertFalse(self.ledger.exists())
-        yt.connect.assert_not_called()
+        with patch.object(review_gate, "check_export") as check:
+            yt.upload(self.job)
+            check.assert_called_once()
+        self.assertEqual(yt.ledger()["first"]["stage"], "confirmed")
 
-    def test_private_test_rejects_public_and_tampered_export(self) -> None:
-        studio.export(self.job)
-        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": self.job.name,
-                                  "PRIVACY_STATUS": "public"}):
-            with self.assertRaises(ValueError):
-                yt.upload(self.job)
-        with patch.dict(os.environ, {"PRIVATE_TEST_AUTO_REVIEW": "1", "PRIVATE_TEST_JOB": self.job.name}):
-            (self.job / "studio/video.mp4").write_bytes(b"changed")
-            with self.assertRaises(ValueError):
-                yt.upload(self.job)
-        self.assertFalse(self.ledger.exists())
-        yt.connect.assert_not_called()
+    def test_any_other_visibility_needs_the_signed_review(self) -> None:
+        info = studio.export(self.job)
+        for flag in ("public", "unlisted", ""):
+            with patch.dict(os.environ, {"PRIVACY_STATUS": flag}):
+                with self.assertRaisesRegex(RuntimeError, "review evidence or signature missing"):
+                    review_gate.require_insert_review(self.job, info)
 
 
 class DeterministicChecks(unittest.TestCase):
@@ -315,6 +299,8 @@ class DeterministicChecks(unittest.TestCase):
                                      [dict(start=cursor + 1)]))
                 cursor += duration
             (job / "timeline.json").write_text(json.dumps(timeline))
+            (job / "visual_plan.json").write_text(json.dumps(
+                {"segments": {f"sub{i}": [{}] * 8 for i in range(8)}}))
             def fmt(t: float) -> str:
                 m, sec = divmod(t, 60)
                 return f"0:{int(m):02d}:{sec:05.2f}"
@@ -324,7 +310,7 @@ class DeterministicChecks(unittest.TestCase):
             probe = dict(streams=[dict(codec_type="video", width=1920, height=1080,
                                        nb_read_frames="14400", avg_frame_rate="30/1"),
                                   dict(codec_type="audio")], format=dict(duration="480"))
-            raw = b"".join(bytes([n * 10]) * export_checks.FRAME_SIZE for n in range(10))
+            raw = b"".join(bytes([n * 10]) * export_checks.FRAME_SIZE for n in range(8))
             def fake(args: list[str]) -> Mock:
                 if args[0] == "ffprobe":
                     return Mock(stdout=json.dumps(probe).encode())

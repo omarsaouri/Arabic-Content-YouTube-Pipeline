@@ -5,6 +5,7 @@ the very next call. Never log raw process output or prompts.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,36 @@ _DOTENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
 class ModelError(RuntimeError):
-    pass
+    """Category only. `detail` holds redacted process evidence for the job's private file."""
+
+    def __init__(self, message: str, detail: dict | None = None) -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
+def redact(text: str) -> str:
+    text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>", text)
+    return re.sub(r"[A-Za-z0-9_\-]{20,}", "<redacted>", text)[:600]
+
+
+def evidence(result: subprocess.CompletedProcess) -> dict:
+    """What a failed CLI really said. October's failures left no record at all."""
+    said = result.stdout
+    try:
+        envelope = json.loads(said)
+        said = json.dumps({k: envelope.get(k) for k in ("subtype", "api_error_status", "result")})
+    except (ValueError, AttributeError):
+        pass
+    return {"exit": result.returncode, "stdout_bytes": len(result.stdout),
+            "stdout": redact(said), "stderr": redact(result.stderr)}
+
+
+def record_failure(provider: str, attempt: int, reason: str, detail: dict | None) -> None:
+    row = {"at": datetime.now(timezone.utc).isoformat(), "provider": provider,
+           "attempt": attempt, "reason": reason, **(detail or {})}
+    fd = os.open(WORK / "model_failures.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as output:
+        output.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def classify(message: str) -> str:
@@ -47,10 +77,10 @@ def invoke(cmd: list[str], cwd: Path, prompt: str = "") -> str:
     result = subprocess.run(cmd, cwd=cwd, env=env, input=prompt, encoding="utf-8",
                             capture_output=True, timeout=CLI_TIMEOUT if prompt else 20)
     if result.returncode:
-        raise ModelError(classify(result.stderr + "\n" + result.stdout))
+        raise ModelError(classify(result.stderr + "\n" + result.stdout), evidence(result))
     if not result.stdout.strip() and cmd[0] == "claude":
         category = classify(result.stderr)
-        raise ModelError("empty" if category == "cli" else category)
+        raise ModelError("empty" if category == "cli" else category, evidence(result))
     return result.stdout if result.stdout.strip() else result.stderr
 
 
@@ -145,15 +175,16 @@ def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None,
     for pos, provider in enumerate(providers):
         attempts = 1 if pos else 2
         for n in range(1, attempts + 1):
+            detail = None
             try:
-                with tempfile.TemporaryDirectory(dir=WORK.resolve()) as folder:
+                with tempfile.TemporaryDirectory() as folder:
                     answer = attempt(provider, prompt, research, Path(folder))
                 print(f"model provider={provider} fallback={bool(pos)}")
                 if record_writer:
                     (WORK / "writer.txt").write_text(provider, encoding="utf-8")
                 return answer
             except ModelError as exc:
-                reason = str(exc)
+                reason, detail = str(exc), exc.detail
             except subprocess.TimeoutExpired:
                 reason = "timeout"
             except FileNotFoundError:
@@ -163,6 +194,7 @@ def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None,
             except OSError:
                 reason = "local_io"
             print(f"model provider={provider} attempt={n} failure={reason}", file=sys.stderr)
+            record_failure(provider, n, reason, detail)
             if reason == "limit":
                 limited.add(provider)
             if reason not in ("timeout", "network", "service", "invalid_json", "empty") or n == attempts:
@@ -171,3 +203,21 @@ def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None,
     if providers and limited == set(providers) and exclude not in ("codex", "openai-api"):
         return _paid_fallback(prompt, research, record_writer)
     raise ModelError("subscription_model_attempts_exhausted")
+
+
+def make_images(prompts: list[str], style: str, folder: Path) -> list[Path | None]:
+    """Generate images on the ChatGPT subscription. None marks one that did not arrive."""
+    if invoke(["codex", "login", "status"], folder).strip().lower() != "logged in using chatgpt":
+        raise ModelError("auth")
+    listing = "\n".join(f"scene{i}.png: {prompt}" for i, prompt in enumerate(prompts))
+    request = (
+        "Use your built-in image generation tool once per scene below. Every image is a separate "
+        "16:9 landscape picture. Never draw with code. No text, letters, logos or watermarks in "
+        f"any image.\nShared style: {style}\nSave each one in the current directory under its "
+        f"file name, at least 1280x720.\n{listing}\n"
+        "If one is refused or a limit is reached, skip it and say which.")
+    invoke(["codex", "-c", 'forced_login_method="chatgpt"', "-c", 'model_provider="openai"',
+            "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "workspace-write",
+            "-C", str(folder), "-"], folder, request)
+    paths = [folder / f"scene{i}.png" for i in range(len(prompts))]
+    return [p if p.is_file() and not p.is_symlink() else None for p in paths]
