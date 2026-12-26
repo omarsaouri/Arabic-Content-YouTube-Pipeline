@@ -76,8 +76,9 @@ Return ONLY raw JSON in exactly this shape, no markdown fences:
       "visual_evidence": {{"subject_en": "flood", "place_en": "Jeddah",
                            "event_year": 2009}},
       "narration": "75-92 Arabic words, natural spoken register, vivid but
-                    factual. Except in the last one, end by raising a question
-                    or tension that the next segment answers"}},
+                    factual. Lead into the next one in varied ways: an unresolved
+                    fact, a reversal, a cut to another place. At most two of
+                    the {n} segments may end with a question"}},
     ... exactly {n} of these, one per sub-topic ...
   ],
   "outro": "20-30 Arabic words of closing narration that pays off the intro's promise. Must end on
