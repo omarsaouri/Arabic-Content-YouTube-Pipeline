@@ -7,13 +7,16 @@ import statistics
 import sys
 
 from prepared_inputs import write_atomic
-from config import CHANNEL_NAME
 from models import ask_json
 import visual_query
 
 from config import WORK
 N_SUBTOPICS = 8
 TITLE_MAX_CHARS = 70
+# The current voice speaks about 1.58 words per second (measured 2026-12-26), so this is
+# roughly 7:15 to 8:50. The owner's target is 7 to 9 minutes.
+MIN_WORDS, MAX_WORDS = 690, 835
+MIN_SEGMENT_WORDS = 66  # the visual plan needs 40 seconds per segment
 
 # §3(a) burstiness proxy: stddev of per-sentence word counts within a segment.
 # Conservative/low on purpose — this heuristic is tuned empirically from real output,
@@ -63,20 +66,21 @@ Return ONLY raw JSON in exactly this shape, no markdown fences:
 {{
   "video_title": "short catchy Arabic YouTube title, <={title_max} characters",
   "description": "2-3 sentence Arabic YouTube description",
-  "intro": "15-25 second spoken narration (roughly 45-70 Arabic words). Open with a
-            brief, warm greeting to a returning viewer in the style of a popular
-            YouTube channel intro, naming the channel '{channel_name}', then set up
-            the {n} sub-topics without listing them mechanically",
+  "intro": "30-40 Arabic words. The first sentence drops the viewer into the single
+            most surprising true moment of the story. No greeting, no channel name.
+            By the third sentence promise one concrete thing the viewer will learn
+            by the end, which the script must deliver",
   "subtopics": [
     {{"bubble_title": "2-3 word Arabic label for the on-screen bubble",
       "image_prompt_en": "flood in Jeddah 2009",
       "visual_evidence": {{"subject_en": "flood", "place_en": "Jeddah",
                            "event_year": 2009}},
-      "narration": "30-45 second narration segment (roughly 90-130 Arabic
-                    words), natural spoken register, vivid but factual"}},
+      "narration": "75-92 Arabic words, natural spoken register, vivid but
+                    factual. Except in the last one, end by raising a question
+                    or tension that the next segment answers"}},
     ... exactly {n} of these, one per sub-topic ...
   ],
-  "outro": "10-15 second closing narration (roughly 30-45 Arabic words). Must end on
+  "outro": "20-30 Arabic words of closing narration that pays off the intro's promise. Must end on
            one simple, concrete question directly about this video's story subject,
            explicitly inviting the viewer to answer in the comments"
 }}
@@ -103,6 +107,8 @@ The archive must be able to show that precise subject at that precise place and
 event year. If no suitable archive image exists, choose a different concrete
 subject from the narration. Never substitute a generic city view or another
 historical event.
+
+Total length across intro, every narration and outro: {min_words} to {max_words} words.
 
 Use natural spoken MSA, no overly literary/written register.
 Keep every bubble_title under 18 characters so it fits under the on-screen bubble.
@@ -210,6 +216,13 @@ def validate_script(script: object, *, require_visual_evidence: bool = False) ->
     return script
 
 
+def check_length(script: dict) -> None:
+    parts = [script["intro"], *(sub["narration"] for sub in script["subtopics"]), script["outro"]]
+    words = sum(len(part.split()) for part in parts)
+    if not MIN_WORDS <= words <= MAX_WORDS:
+        raise ValueError(f"narration totals {words} words; it must be {MIN_WORDS} to {MAX_WORDS}")
+
+
 def main() -> None:
     idea = json.loads((WORK / "idea.json").read_text(encoding="utf-8"))
 
@@ -229,7 +242,7 @@ def main() -> None:
             anchor=idea.get("specific_anchor", ""), n=N_SUBTOPICS, title_max=TITLE_MAX_CHARS,
             twist_index=features["twist_index"],
             structure_instruction=structure_instruction,
-            channel_name=CHANNEL_NAME,
+            min_words=MIN_WORDS, max_words=MAX_WORDS,
             generic_subjects=", ".join(sorted(visual_query.GENERIC_SUBJECT)),
             generic_places=", ".join(sorted(visual_query.GENERIC_PLACE)),
         )
@@ -242,6 +255,17 @@ def main() -> None:
         candidate = ask_json(prompt, record_writer=True)
         try:
             script = validate_script(candidate, require_visual_evidence=True)
+            short = [i for i, sub in enumerate(script["subtopics"])
+                     if len(sub["narration"].split()) < MIN_SEGMENT_WORDS]
+            if short:
+                raise ValueError(f"subtopics {short} have fewer than {MIN_SEGMENT_WORDS} words")
+            try:
+                check_length(script)
+            except ValueError as exc:
+                # A slightly long video beats no video: the export check still caps it at 10:00.
+                if attempt < SCRIPT_GEN_ATTEMPTS:
+                    raise
+                print(f"Accepting off-target length: {exc}", file=sys.stderr)
             break
         except ValueError as exc:
             previous_error = str(exc)
@@ -294,6 +318,15 @@ def _self_check() -> None:
         raise AssertionError("expected uniform sentence lengths to fail burstiness")
     except ValueError:
         pass
+
+    for size, fits in ((60, False), (80, True), (120, False)):
+        sized = {"intro": "ك " * 35, "outro": "ك " * 25,
+                 "subtopics": [{"narration": "ك " * size}] * N_SUBTOPICS}
+        try:
+            check_length(sized)
+            assert fits, size
+        except ValueError:
+            assert not fits, size
 
     # §4: structural feature selection always produces a valid combination.
     for _ in range(20):

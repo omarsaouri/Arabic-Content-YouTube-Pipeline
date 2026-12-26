@@ -20,6 +20,7 @@ ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "y
 # Mid-video subscribe/like reminder — a brief top-right badge composited onto subtopic
 # #4's clip (sub3, 4th of 8), generated once by generate_channel_branding.py and reused
 # daily as a static overlay.
+GRID_HOLD = 3.0        # seconds of chapter grid that close the intro
 REMINDER_KEY = "sub3"
 REMINDER_PATH = pathlib.Path("branding/reminder_overlay.png")
 REMINDER_DELAY = 2.0    # seconds into the clip before the badge starts fading in
@@ -205,12 +206,44 @@ def build_story_clip(entry: dict, shots: list[dict]) -> pathlib.Path:
         _run(shot_command(shot, WORK, boundaries[i + 1] - boundaries[i], out, card,
                           transition))
         parts.append(out)
+    return concat_parts(key, parts)
+
+
+def concat_parts(key: str, parts: list[pathlib.Path]) -> pathlib.Path:
     listing = CLIPS_DIR / f"{key}_parts.txt"
     listing.write_text("\n".join(f"file '{p.resolve()}'" for p in parts) + "\n", encoding="utf-8")
     out = CLIPS_DIR / f"{key}.mp4"
     _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
           "-c", "copy", str(out)])
     return out
+
+
+def intro_cuts(entry: dict, pictures: int, total: int) -> list[int]:
+    """Frame boundaries: one picture per cut on a spoken word, then the grid for GRID_HOLD."""
+    origin = float(entry["start"])
+    starts = [round((float(w["start"]) - origin) * FPS) for w in entry["words"]]
+    end = total - round(GRID_HOLD * FPS)
+    cuts = [0]
+    for i in range(1, pictures + 1):
+        target = end * i / pictures
+        cut = min(starts, key=lambda s: abs(s - target))
+        if cut - cuts[-1] >= FPS and total - cut >= FPS:
+            cuts.append(cut)
+    return cuts + [total]
+
+
+def build_intro_clip(entry: dict, segments: dict, frames: int) -> pathlib.Path:
+    """A fast teaser of one picture per chapter, ending on the chapter grid."""
+    teasers = [segments[key][2] for key in visual_plan.STORY_KEYS if segments[key][2].get("asset")]
+    cuts = intro_cuts(entry, len(teasers), frames)
+    grid = {"kind": "image", "asset": "grid.png"}
+    parts = []
+    for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
+        shot = grid if i == len(cuts) - 2 else teasers[i]
+        out = CLIPS_DIR / f"intro_shot{i:02d}.mp4"
+        _run(shot_command(shot, WORK, b - a, out))
+        parts.append(out)
+    return concat_parts("intro", parts)
 
 
 def main() -> None:
@@ -231,7 +264,10 @@ def main() -> None:
             if key == REMINDER_KEY:
                 add_reminder_overlay(out, frames / FPS)
                 print(f"  {key}: composited subscribe/like reminder overlay")
-        else:  # intro / outro stay on the full grid
+        elif key == "intro":
+            out = build_intro_clip(entry, plan["segments"], frames)
+            print(f"  {key}: chapter teaser, then grid, for {duration:.2f}s")
+        else:  # the outro stays on the full grid
             out = build_static_clip(duration, key, frames)
             print(f"  {key}: static for {duration:.2f}s")
         assert_clip_frames(out, frames)
@@ -245,6 +281,10 @@ def main() -> None:
 
 
 def _self_check() -> None:
+    words = [{"start": 5 + i * .6} for i in range(36)]
+    cuts = intro_cuts({"start": 5, "words": words}, 8, 22 * FPS)
+    assert len(cuts) == 10 and cuts[0] == 0 and cuts[-1] == 660, cuts
+    assert all(b - a >= FPS for a, b in zip(cuts, cuts[1:])), cuts
     """ponytail: renders real clips and reads back the frame at peak zoom — an off-by-one
     row/column in the zoom target is invisible until someone actually looks at it."""
     import build_grid

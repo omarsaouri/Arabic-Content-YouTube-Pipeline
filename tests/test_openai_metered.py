@@ -59,10 +59,7 @@ class MeteredResponses(unittest.TestCase):
         self.assertGreater(timeout, 0)
         return self
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
+    def close(self):  # like the real HTTPSConnection, not a context manager
         pass
 
     def request(self, method, path, body, headers):

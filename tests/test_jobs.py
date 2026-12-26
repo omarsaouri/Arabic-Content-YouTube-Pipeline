@@ -550,6 +550,7 @@ def ask_json(prompt, research=False, record_writer=False, exclude=None):
         prepared_script = json.loads(script_file.read_text())
         for sub in prepared_script["subtopics"]:
             sub["image_prompt_en"] = "fortress in Lisbon archive photograph"
+            sub["narration"] = " ".join([sub["narration"]] * 8)  # realistic length
             sub["visual_evidence"] = {"subject_en": "fortress", "place_en": "Lisbon",
                                       "event_year": None}
         script_file.write_text(json.dumps(prepared_script, ensure_ascii=False))

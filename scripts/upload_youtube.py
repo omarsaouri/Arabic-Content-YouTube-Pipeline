@@ -9,7 +9,7 @@ import sys
 
 from jobs import require_job
 from review_gate import require_insert_review
-from studio import metadata, verify, write_atomic
+from studio import metadata, thumbnail, verify, write_atomic
 from topics import load_history, overlaps
 
 TOKEN_PATH = Path("secrets/youtube_token.json")
@@ -109,7 +109,7 @@ def upload(job: Path) -> None:
     print("Private upload confirmed", row["id"])
     try:
         youtube.thumbnails().set(videoId=row["id"],
-                                 media_body=media(str(bundle / "thumbnail.png"))).execute(num_retries=0)
+                                 media_body=media(str(thumbnail(bundle, "thumbnail.png")))).execute(num_retries=0)
     except Exception as exc:
         # Existing thumbnail exception. Never retry an insert or edit an old upload.
         print(f"WARNING: custom thumbnail failed ({type(exc).__name__})", file=sys.stderr)

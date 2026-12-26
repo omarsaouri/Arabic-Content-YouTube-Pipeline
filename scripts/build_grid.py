@@ -17,7 +17,7 @@ BUBBLE_D = 320
 COLS, ROWS = 4, 2
 # Symmetric centres: 1920 / 4 columns = 480 apart, 80px margin either side.
 COL_XS = [240, 720, 1200, 1680]
-ROW_YS = [300, 760]
+ROW_YS = [215, 640]                            # leaves the caption band at the bottom free
 TITLE_SIZE = 40
 TITLE_OFFSET_Y = BUBBLE_D // 2 + 20            # title top edge, below the bubble
 TITLE_MAX_W = 440                              # keep labels from colliding with neighbours
@@ -102,8 +102,8 @@ def main() -> None:
 def _self_check() -> None:
     """ponytail: layout indexing and Arabic shaping are the two things that silently go wrong."""
     assert [bubble_center(i) for i in range(8)] == [
-        (240, 300), (720, 300), (1200, 300), (1680, 300),
-        (240, 760), (720, 760), (1200, 760), (1680, 760)]
+        (240, 215), (720, 215), (1200, 215), (1680, 215),
+        (240, 640), (720, 640), (1200, 640), (1680, 640)]
     # every bubble plus its ring fits inside the canvas
     for i in range(8):
         cx, cy = bubble_center(i)

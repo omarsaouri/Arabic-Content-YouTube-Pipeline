@@ -25,6 +25,12 @@ def digest(path: Path) -> str:
     return sha.hexdigest()
 
 
+def thumbnail(folder: Path, fallback: str) -> Path:
+    """The designed thumbnail if that optional stage worked, otherwise the bubble grid."""
+    designed = folder / "thumbnail.jpg"
+    return designed if designed.exists() or designed.is_symlink() else folder / fallback
+
+
 def metadata(job: Path) -> dict:
     idea = json.loads((job / "idea.json").read_text(encoding="utf-8"))
     script = validate_script(json.loads((job / "script.json").read_text(encoding="utf-8")))
@@ -57,7 +63,7 @@ def metadata(job: Path) -> dict:
             "category": idea["category"], "video_title": script["video_title"],
             "description": description, "privacy": "private",
             "video_sha256": digest(job / "final_video.mp4"),
-            "thumbnail_sha256": digest(job / "grid.png"),
+            "thumbnail_sha256": digest(thumbnail(job, "grid.png")),
             "visual_plan_sha256": validated["plan_sha256"],
             "visual_attribution_sha256": digest(record)}
 
@@ -65,7 +71,7 @@ def metadata(job: Path) -> dict:
 def verify(bundle: Path, info: dict) -> None:
     if (bundle.is_symlink() or json.loads((bundle / "manifest.json").read_text("utf-8")) != info
             or digest(bundle / "video.mp4") != info["video_sha256"]
-            or digest(bundle / "thumbnail.png") != info["thumbnail_sha256"]
+            or digest(thumbnail(bundle, "thumbnail.png")) != info["thumbnail_sha256"]
             or digest(bundle / "visual_attribution.json") != info["visual_attribution_sha256"]
             or (bundle / "title.txt").read_text("utf-8") != info["video_title"]
             or (bundle / "description.txt").read_text("utf-8") != info["description"]):
@@ -81,7 +87,8 @@ def export(job: Path) -> dict:
     with tempfile.TemporaryDirectory(dir=job, prefix=".studio-") as folder:
         tmp = Path(folder)
         shutil.copyfile(job / "final_video.mp4", tmp / "video.mp4")
-        shutil.copyfile(job / "grid.png", tmp / "thumbnail.png")
+        picture = thumbnail(job, "grid.png")
+        shutil.copyfile(picture, tmp / ("thumbnail" + picture.suffix))
         shutil.copyfile(job / "visual_attribution.json", tmp / "visual_attribution.json")
         (tmp / "title.txt").write_text(info["video_title"], encoding="utf-8")
         (tmp / "description.txt").write_text(info["description"], encoding="utf-8")

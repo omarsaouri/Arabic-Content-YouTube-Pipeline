@@ -156,7 +156,7 @@ class LicensedVisuals(unittest.TestCase):
         evidence = {"subject_en": "fortress", "place_en": "Lisbon", "event_year": None}
         with self.assertRaisesRegex(ValueError, "too-busy"):
             visuals.search("fortress in Lisbon archive", evidence, client)
-        self.assertEqual(client.searches, 3)
+        self.assertEqual(client.searches, visuals.SEARCH_ATTEMPTS)
 
     def test_undated_object_matches_without_exact_phrase(self):
         page = next(iter(Commons().get(visuals.API).json()["query"]["pages"].values()))
@@ -328,7 +328,7 @@ class LicensedVisuals(unittest.TestCase):
                          plan)
 
     def prompt_compliant_script(self):
-        narration = "هذا خبر قصير. لكن ما حدث بعده غيّر كل شيء بشكل جذري ومفاجئ للجميع. لماذا؟"
+        narration = "هذا خبر قصير. لكن ما حدث بعده غيّر كل شيء بشكل جذري ومفاجئ للجميع. لماذا؟ " * 5
         script = {"video_title": "عنوان", "description": "وصف", "intro": narration,
                 "outro": narration, "subtopics": [{"bubble_title": "خبر",
                   "image_prompt_en": "earthquake in Lisbon 1755",

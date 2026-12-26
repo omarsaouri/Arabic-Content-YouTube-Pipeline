@@ -107,11 +107,11 @@ def _is_noisy_category(category_id: str) -> bool:
 
 def fetch_wikimedia_trending() -> tuple[list[dict], bool]:
     """Top Arabic Wikipedia articles from yesterday (today isn't aggregated yet)."""
-    yesterday = datetime.date.today() - datetime.timedelta(days=1)
-    url = (f"https://wikimedia.org/api/rest_v1/metrics/pageviews/top/ar.wikipedia.org/"
-           f"all-access/{yesterday.year}/{yesterday.month:02d}/{yesterday.day:02d}")
-
     for attempt in range(1, ATTEMPTS + 1):
+        # At 02:00 yesterday is often not published yet, so retries use the day before.
+        day = datetime.date.today() - datetime.timedelta(days=min(attempt, 2))
+        url = ("https://wikimedia.org/api/rest_v1/metrics/pageviews/top/ar.wikipedia.org/"
+               f"all-access/{day:%Y/%m/%d}")
         try:
             r = requests.get(url, headers=UA, timeout=20)
             r.raise_for_status()

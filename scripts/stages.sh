@@ -15,6 +15,15 @@ warn_power() {
     printf 'WARN: %s\n' "$1" >&2
 }
 
+# Phone alert for real runs only. The address goes through stdin, not the process list,
+# and a failed alert never changes the result of the run.
+notify() {
+    [ -n "${NTFY_WEBHOOK_URL:-}" ] && [ "${SKIP_UPLOAD:-0}" != 1 ] && [ "${PREPARE_ONLY:-0}" != 1 ] || return 0
+    printf 'url = "%s"\n' "$NTFY_WEBHOOK_URL" |
+        curl -fsS --max-time 15 --retry 2 -K - -H "Title: $1" -d "$2" >/dev/null 2>&1 ||
+        warn_power 'phone alert could not be sent'
+}
+
 # EXIT is the sole cleanup path. Keep the original failure/signal status, but
 # make a successful run fail if its own power change cannot be restored.
 on_exit() {
@@ -37,6 +46,11 @@ on_exit() {
     if [ -n "$caffeinate_pid" ]; then
         kill "$caffeinate_pid" 2>/dev/null || true
         wait "$caffeinate_pid" 2>/dev/null || true
+    fi
+    if [ "$status" -eq 0 ]; then
+        notify "Video ready to watch" "Private: https://youtu.be/$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$WORK/upload_result.json" 2>/dev/null || true)"
+    else
+        notify "Video run failed" "Stopped at ${CURRENT_STEP} (exit ${status}). Nothing was made public."
     fi
     exit "$status"
 }
@@ -203,6 +217,7 @@ fi
 if [ "$RESUME" = 0 ]; then
     run_prepared validate
     checkpoint run_step build_visual_plan.py
+    checkpoint run_step_optional thumbnail.py
     checkpoint run_step build_grid.py
     checkpoint run_step build_zoom_clips.py
     checkpoint run_ffmpeg concat-video -y -f concat -safe 0 -i "$WORK/video_concat.txt" -c copy "$WORK/video_timeline.mp4"

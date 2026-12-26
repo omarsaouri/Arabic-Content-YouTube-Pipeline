@@ -1,6 +1,7 @@
 """In-process HTTPS transport and usage pricing for the paid text fallback."""
 from __future__ import annotations
 
+from contextlib import closing
 from decimal import Decimal, ROUND_CEILING
 from http.client import HTTPException, HTTPSConnection
 import json
@@ -42,7 +43,7 @@ def _read_key(path: Path) -> str | None:
 
 def _request(method: str, path: str, key: str, body: dict | None = None) -> dict:
     # Fixed origin, TLS validation, no redirects, proxies or transport retries.
-    with HTTPSConnection(HOST, timeout=CLI_TIMEOUT if body else 20) as connection:
+    with closing(HTTPSConnection(HOST, timeout=CLI_TIMEOUT if body else 20)) as connection:
         connection.request(method, path, json.dumps(body) if body else None, {
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",

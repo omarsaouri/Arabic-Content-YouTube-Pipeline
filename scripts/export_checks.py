@@ -33,8 +33,7 @@ def ass_seconds(value: str) -> float:
 
 
 def captions_match(job: Path, timeline: list[dict]) -> None:
-    expected = [w["start"] for entry in timeline if entry["key"] != "intro"
-                for w in entry["words"]]
+    expected = [w["start"] for entry in timeline for w in entry["words"]]
     if not expected:
         raise ValueError("No captioned words")
     actual = []

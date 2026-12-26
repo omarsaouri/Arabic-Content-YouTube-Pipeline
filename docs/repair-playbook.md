@@ -296,3 +296,14 @@ marked as examples.
 - Cause: ffmpeg's `fps` filter rounded sample times and returned one shot twice.
 - Fix: select the exact middle frame of each planned moment.
 - Check: `scripts/export_checks.py` passes on the job; a truly still segment fails.
+
+## Paid OpenAI backup fails with "context manager protocol"
+
+`http.client.HTTPSConnection` is not a context manager, so every paid call crashed
+before 2026-12-26 while the unit tests passed on a fake that was one. Use
+`contextlib.closing`. Check: `python scripts/openai_metered.py` in the main checkout
+must print PASS (a free model lookup).
+
+## Wikimedia trending fails every night at 02:00
+
+Yesterday's page views are not published yet at that hour. Retries use the day before.
