@@ -47,7 +47,9 @@ on_exit() {
         kill "$caffeinate_pid" 2>/dev/null || true
         wait "$caffeinate_pid" 2>/dev/null || true
     fi
-    if [ "$status" -eq 0 ]; then
+    if [ -n "${UNTIL:-}" ] && { [ "$status" -ne 0 ] || [ "$UNTIL" != record ]; }; then
+        : # the hub retries, waits and alerts by itself; only the finished night is announced here
+    elif [ "$status" -eq 0 ]; then
         notify "Video ready to watch" "Private: https://youtu.be/$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$WORK/upload_result.json" 2>/dev/null || true)"
     else
         notify "Video run failed" "Stopped at ${CURRENT_STEP} (exit ${status}). Nothing was made public."
@@ -78,14 +80,19 @@ if command -v pmset >/dev/null 2>&1; then
     fi
 fi
 case "$sleep_state" in
-    0)
+    0) if [ -n "${UNTIL:-}" ]; then
+        # $PPID is the hub's worker: every launcher before this one used exec.
+        "$PYTHON" scripts/sleep_guard.py "$PPID" >>"$LOG" 2>&1 ||
+            warn_power 'closed-lid protection denied; continue with caffeinate and lid open'
+       else
         sleep_change_pending=1
         if command -v sudo >/dev/null 2>&1 && sudo -n pmset -a disablesleep 1 >>"$LOG" 2>&1; then
             sleep_changed=1
         else
             warn_power 'closed-lid protection denied; continue with caffeinate and lid open'
         fi
-        sleep_change_pending=0 ;;
+        sleep_change_pending=0
+       fi ;;
     1) printf 'INFO: SleepDisabled was already on; leaving it unchanged\n' >> "$LOG" ;;
     *) warn_power 'SleepDisabled baseline unknown; continue with caffeinate and lid open' ;;
 esac
@@ -140,11 +147,22 @@ run_step() {
 run_step_optional() {
     CURRENT_STEP="$1"
     progress "START: $1 (optional)"
+    local code=0
     # shellcheck disable=SC2086
-    if $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1; then
+    $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1 || code=$?
+    if [ "$code" = 0 ]; then
         progress "DONE: $1"
+    elif [ "$code" = 75 ]; then
+        exit 75  # the hub asked this stage to wait; it runs again later
     else
-        progress "DONE: $1 (optional step failed with exit $?, continuing)"
+        progress "DONE: $1 (optional step failed with exit $code, continuing)"
+    fi
+}
+
+# Hub only: each hub stage runs this whole file, skips what is saved and ends here.
+stop_after() {
+    if [ "${UNTIL:-}" = "$1" ]; then
+        exit 0
     fi
 }
 
@@ -194,17 +212,22 @@ if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ] && ! has_saved_output prepared_
     progress "DONE: network-wait"
 
     if ! has_saved_output idea.json && ! has_saved_output script.json; then
-        run_step_optional fetch_trending.py
+        checkpoint run_step_optional fetch_trending.py
+        stop_after setup
         run_step generate_idea.py
     fi
+    stop_after setup
+    stop_after idea
     if ! has_saved_output script.json; then
         run_step generate_script.py
     fi
+    stop_after script
     if has_saved_output script_critique.json; then
         run_prepared validate-critique
     else
         run_step critique_script.py
     fi
+    stop_after critique
     checkpoint run_step synthesize_audio.py
     checkpoint run_ffmpeg concat-audio -y -f concat -safe 0 -i "$WORK/audio_concat.txt" -c copy "$WORK/voiceover.mp3"
     run_prepared save
@@ -214,24 +237,32 @@ if [ "$RESUME" = 0 ] && [ "$RESUME_VISUAL" = 0 ] && ! has_saved_output prepared_
         exit 0
     fi
 fi
+case "${UNTIL:-}" in setup|idea|script|critique|audio) exit 0 ;; esac
 if [ "$RESUME" = 0 ]; then
     run_prepared validate
     checkpoint run_step build_visual_plan.py
+    stop_after visuals
     checkpoint run_step_optional thumbnail.py
+    stop_after thumbnail
     checkpoint run_step build_grid.py
     checkpoint run_step build_zoom_clips.py
     checkpoint run_ffmpeg concat-video -y -f concat -safe 0 -i "$WORK/video_concat.txt" -c copy "$WORK/video_timeline.mp4"
+    stop_after clips
     checkpoint run_step build_captions.py
+    stop_after captions
     run_prepared validate
     checkpoint run_step render_final.py
+    stop_after render
 fi
 run_step studio.py
+stop_after export
 
 if [ "${SKIP_UPLOAD:-0}" = "1" ]; then
     # Explicit opt-out for test runs, loudly logged — not a silent fallback.
     echo "=== SKIP_UPLOAD=1: not uploading, not recording the topic as used ===" >> "$LOG"
 else
     run_step upload_youtube.py
+    stop_after upload
     run_step update_state.py           # only after a successful publish
 fi
 

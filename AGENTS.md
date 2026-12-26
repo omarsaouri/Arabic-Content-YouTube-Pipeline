@@ -44,6 +44,9 @@ Record a fixed problem and its doctor check in the playbook.
   the tests and doctor pass, and never from 01:30 until the nightly run ends.
 - Private uploads need the measured checks in `export_checks.py`. Any other
   visibility needs the signed review and the owner's approval.
+- The hub (`~/Coding/hustle-hub`, `projects/arabic`) runs each night as stages:
+  `run_pipeline.sh --until STAGE` continues `jobs/hub-<date>`. When `HUB` is set, its
+  `ask` and `images` make every model call and exit code 75 means "wait, run again".
 - Preserve the locked job's scoped Mac sleep protection. Runner agents never
   change machine power settings. No live upload belongs in the runner.
 

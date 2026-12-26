@@ -19,7 +19,7 @@ class Jobs(unittest.TestCase):
         for d in ("scripts", "logs", "work", "bin"):
             (self.root / d).mkdir()
         for f in ("jobs.py", "config.py", "stages.sh", "prepared_inputs.py", "toolchain.sh",
-                  "command_path.sh"):
+                  "command_path.sh", "sleep_guard.py"):
             shutil.copy(Path("scripts") / f, self.root / "scripts")
         for f in ("date", "seq", "openssl"):
             (self.root / "bin" / f).symlink_to(shutil.which(f))
@@ -31,7 +31,7 @@ class Jobs(unittest.TestCase):
             binary.chmod(0o700)
         # Stub every stage, including state. No inherited credentials or host tools.
         for f in Path("scripts").glob("*.py"):
-            if f.name in ("jobs.py", "config.py", "prepared_inputs.py"):
+            if f.name in ("jobs.py", "config.py", "prepared_inputs.py", "sleep_guard.py"):
                 continue
             (self.root / f).write_text("""
 from config import WORK
@@ -43,7 +43,7 @@ if Path(__file__).stem == os.getenv('PAUSE'):
     print('waiting', flush=True)
     sys.stdin.readline()
 if Path(__file__).stem == os.getenv('FAIL'):
-    sys.exit(17)
+    sys.exit(int(os.getenv('FAIL_CODE', '17')))
 if Path(__file__).stem == 'studio':
     (WORK / 'studio').mkdir(exist_ok=True)
 name = Path(__file__).stem
@@ -478,6 +478,78 @@ while :; do /bin/sleep .05; done
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"run scripts/setup.sh", result.stderr)
         self.assertFalse((self.root / "jobs").exists())
+
+    def hub(self, stage: str, code: int = 0, **env: str) -> list[str]:
+        """One hub stage of the night r1. Returns the stage scripts this call ran."""
+        log = self.root / "jobs/hub-r1/steps"
+        before = log.read_text().split() if log.exists() else []
+        with self.launch("--until", stage, HUB_RUN="r1", **env) as p:
+            _, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, code, err)
+        return log.read_text().split()[len(before):]
+
+    def test_hub_night_runs_every_step_once_in_one_job(self) -> None:
+        ran = [self.hub(stage) for stage in jobs.HUB_STAGES]
+        self.assertEqual(ran, [
+            ["fetch_trending"], ["generate_idea"], ["generate_script"], ["critique_script"],
+            ["synthesize_audio"], ["build_visual_plan"], ["thumbnail"], ["build_grid", "build_zoom_clips"],
+            ["build_captions"], ["render_final"], ["studio"], ["studio", "upload_youtube"],
+            ["studio", "upload_youtube", "update_state"]])  # studio and upload are safe to repeat
+        self.assertEqual([p.name for p in (self.root / "jobs").iterdir()], ["hub-r1"])
+
+    def test_hub_stage_failure_repeats_only_unfinished_work(self) -> None:
+        for stage in jobs.HUB_STAGES[:7]:
+            self.hub(stage)
+        self.assertEqual(self.hub("clips", 17, FAIL="build_zoom_clips"), ["build_grid", "build_zoom_clips"])
+        self.assertEqual(self.hub("clips"), ["build_zoom_clips"])
+
+    def test_hub_wait_stops_even_the_optional_step(self) -> None:
+        for stage in jobs.HUB_STAGES[:6]:
+            self.hub(stage)
+        self.assertEqual(self.hub("thumbnail", 75, FAIL="thumbnail", FAIL_CODE="75"), ["thumbnail"])
+        self.assertEqual(self.hub("thumbnail", FAIL="thumbnail"), ["thumbnail"])  # a real failure is skipped
+        self.assertEqual(self.hub("clips"), ["build_grid", "build_zoom_clips"])
+
+    def test_hub_retry_never_judges_a_rejected_script_again(self) -> None:
+        for stage in jobs.HUB_STAGES[:3]:
+            self.hub(stage)
+        (self.root / "jobs/hub-r1/script_critique.json").write_text('{"passed": false, "failing_axes": ["hook"]}')
+        self.assertEqual(self.hub("critique", 1), [])
+
+    def test_hub_stage_needs_a_run_and_a_known_name(self) -> None:
+        for args, env in ((("--until", "idea"), {}), (("--until", "publish"), {"HUB_RUN": "r1"}),
+                          (("--until", "idea"), {"HUB_RUN": "../x"})):
+            with self.launch(*args, **env) as p:
+                p.communicate(timeout=10)
+                self.assertNotEqual(p.returncode, 0)
+            self.assertFalse(list(self.root.glob("jobs/*")))
+
+    def test_hub_holds_sleep_protection_between_stages(self) -> None:
+        import time
+        self.power_stubs("0")
+        worker = subprocess.Popen(
+            ["/bin/sh", "-c", f"'{sys.executable}' scripts/jobs.py --until setup; read x; "
+                              f"'{sys.executable}' scripts/jobs.py --until idea; read x"],
+            cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            env={"PATH": str(self.root / "bin"), "PRIVACY_STATUS": "private", "HUB_RUN": "r1"})
+
+        def wait(ready) -> None:
+            for _ in range(200):
+                if ready():
+                    return
+                time.sleep(.05)
+            self.fail(self.power_calls())
+
+        wait(lambda: (self.root / "jobs/hub-r1/.done-fetch_trending.py").exists())
+        self.assertEqual((self.root / "sleep-state").read_text(), "1\n")
+        worker.stdin.write("\n")
+        worker.stdin.flush()
+        wait(lambda: (self.root / "jobs/hub-r1/idea.json").exists())
+        self.assertEqual((self.root / "sleep-state").read_text(), "1\n")
+        worker.kill()  # a crash restores it as well
+        worker.communicate()
+        wait(lambda: (self.root / "sleep-state").read_text() == "0\n")
+        self.assertEqual(self.power_calls(), ["read", "set1", "read", "set0"])
 
     def test_bad_path(self) -> None:
         for name in ("../work", "/tmp", ".", "a b"):

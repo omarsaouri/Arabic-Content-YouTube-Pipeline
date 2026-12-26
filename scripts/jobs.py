@@ -13,6 +13,9 @@ from datetime import UTC, datetime
 
 LOCK = Path("state/production.lock")
 JOBS = Path("jobs")
+# One hub stage each, in the order of stages.sh. A stage continues the night's job up to its name.
+HUB_STAGES = ("setup", "idea", "script", "critique", "audio", "visuals", "thumbnail", "clips",
+              "captions", "render", "export", "upload", "record")
 
 
 def checked_job(name: str) -> Path:
@@ -90,6 +93,8 @@ def main() -> None:
     group.add_argument("--continue-visual", help="render a prepared job after its licensed visual plan is supplied")
     group.add_argument("--prepare-only", action="store_true", help="stop after narration and await reviewed visuals")
     group.add_argument("--fresh-job", help="start one explicitly named new job (private trial)")
+    group.add_argument("--until", choices=HUB_STAGES,
+                       help="hub only: continue the job of HUB_RUN and stop after this stage")
     parser.add_argument("--recover-private-job", action="store_true",
                         help="allow safe recovery of the named private export-only job")
     args = parser.parse_args()
@@ -128,6 +133,13 @@ def main() -> None:
             recovering = recover_private_job(job)
         if not recovering:
             job.mkdir(mode=0o700)  # exclusive: a retry never overwrites a prior attempt
+    elif args.until is not None:
+        JOBS.mkdir(exist_ok=True)
+        name = "hub-" + os.environ["HUB_RUN"]
+        if re.fullmatch(r"hub-[a-zA-Z0-9_-]{1,70}", name) and not os.path.lexists(JOBS / name):
+            (JOBS / name).mkdir(mode=0o700)
+            print(f"JOB_CREATED: {name}", flush=True)
+        job, recovering = checked_job(name), True
     else:
         JOBS.mkdir(exist_ok=True)
         if JOBS.is_symlink():
@@ -138,9 +150,10 @@ def main() -> None:
                       PYTHON=sys.executable, RESUME="1" if args.resume is not None else "0",
                       RESUME_VISUAL="1" if args.continue_visual is not None else "0",
                       PRIVATE_RECOVERY="1" if recovering else "0",
-                      PRIVATE_CHECKPOINTS="1" if args.recover_private_job else "0",
+                      PRIVATE_CHECKPOINTS="1" if args.recover_private_job or args.until else "0",
+                      UNTIL=args.until or "",
                       PREPARE_ONLY="1" if args.prepare_only else "0")
-    if args.resume is None and args.continue_visual is None:
+    if args.resume is None and args.continue_visual is None and args.until is None:
         print(f"JOB_CREATED: {job.name}", flush=True)
     os.execv("/bin/bash", ["bash", "scripts/stages.sh"])
 

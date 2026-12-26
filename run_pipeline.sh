@@ -25,8 +25,11 @@ if [ "${caller_privacy+x}" = x ]; then export PRIVACY_STATUS="$caller_privacy"; 
 
 PYTHON="$TOOLCHAIN/bin/python"
 [ -x "$PYTHON" ] || { echo "FAIL: project Python missing; run scripts/setup.sh" >&2; exit 1; }
-"$PROJECT_DIR/scripts/doctor.sh" --offline || {
-    if [ -n "${NTFY_WEBHOOK_URL:-}" ] && [ "${SKIP_UPLOAD:-0}" != 1 ]; then
+# A hub night runs this file once per stage; its first stage makes the setup check. The check
+# runs unit tests, which must never reach the real hub.
+[[ "$*" == "--until "* && "$*" != "--until setup" ]] ||
+    HUB="" "$PROJECT_DIR/scripts/doctor.sh" --offline || {
+    if [ -z "${HUB_RUN:-}" ] && [ -n "${NTFY_WEBHOOK_URL:-}" ] && [ "${SKIP_UPLOAD:-0}" != 1 ]; then
         printf 'url = "%s"\n' "$NTFY_WEBHOOK_URL" | curl -fsS --max-time 15 -K - \
             -H "Title: Video run failed" -d "The setup check failed before the run started." >/dev/null 2>&1 || true
     fi

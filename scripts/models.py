@@ -20,6 +20,11 @@ from accounts import LEDGER, Ledger, SpendingUnavailable, cents, month_now
 from config import CLI_BACKOFF, CLI_TIMEOUT, SUBSCRIPTIONS, WORK
 from openai_metered import OpenAIMetered
 
+# Set by the hub for every stage it runs. The hub then makes each call: its limits, its ledger.
+# ponytail: the routes below serve only runs without the hub; delete them, accounts.py and
+# openai_metered.py once the hub has proved stable.
+HUB = os.environ.get("HUB")
+HUB_WAIT = 75
 _METERED_ADAPTER = None
 _LEDGER_PATH = LEDGER
 _DOTENV_PATH = Path(__file__).resolve().parent.parent / ".env"
@@ -164,11 +169,30 @@ def _paid_fallback(prompt: str, research: bool, record_writer: bool) -> dict:
     return payload
 
 
+def _hub(args: list[str], text: str) -> object:
+    """Ask the hub. SystemExit on "wait" passes every `except Exception`, so the stage ends."""
+    done = subprocess.run([HUB, *args], input=text, encoding="utf-8", capture_output=True)
+    sys.stderr.write(done.stderr)
+    if done.returncode == HUB_WAIT:
+        raise SystemExit(HUB_WAIT)
+    if done.returncode:
+        reason = re.search(r"^model call failed: (.+)$", done.stderr, re.M)
+        raise ModelError(reason[1] if reason else "hub")
+    return json.loads(done.stdout)
+
+
 def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None, record_writer: bool = False) -> dict:
     """At most two primary attempts and one fallback. A judge may exclude the writer."""
     if not prompt.strip() or any(p not in ("claude", "codex") for p in SUBSCRIPTIONS):
         raise ModelError("invalid request or paid provider disabled")
     WORK.mkdir(exist_ok=True)
+    if HUB:
+        answer = _hub(["ask", *(["--research"] if research else []),
+                       *(["--exclude", exclude] if exclude else [])], prompt)
+        print(f"model provider={answer['provider']} model={answer['model']} via=hub")
+        if record_writer:
+            (WORK / "writer.txt").write_text(answer["provider"], encoding="utf-8")
+        return answer["payload"]
     providers = [p for p in SUBSCRIPTIONS if p != exclude and
                  not (exclude == "openai-api" and p == "codex")]
     limited = set()
@@ -207,6 +231,9 @@ def ask_json(prompt: str, *, research: bool = False, exclude: str | None = None,
 
 def make_images(prompts: list[str], style: str, folder: Path) -> list[Path | None]:
     """Generate images on the ChatGPT subscription. None marks one that did not arrive."""
+    if HUB:
+        paths = _hub(["images", "--style", style, "--out", str(folder)], json.dumps(prompts))
+        return [Path(p) if p else None for p in paths]
     if invoke(["codex", "login", "status"], folder).strip().lower() != "logged in using chatgpt":
         raise ModelError("auth")
     listing = "\n".join(f"scene{i}.png: {prompt}" for i, prompt in enumerate(prompts))
