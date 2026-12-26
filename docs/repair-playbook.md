@@ -287,7 +287,7 @@ marked as examples.
 - Symptom: no archive photos for famous subjects.
 - Exact error: HTTP 200 with `cirrussearch-too-busy-error` in the body.
 - Cause: the error body has no `query` key and was read as zero results.
-- Fix: three attempts with backoff, then the segment uses generated scenes and
+- Fix: six attempts with backoff, then the segment uses generated scenes and
   the log says `Commons photos skipped`.
 
 ## Export check reports no visual change on a good video (observed, 25 Dec 2026)

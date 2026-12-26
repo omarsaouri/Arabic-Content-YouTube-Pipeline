@@ -15,6 +15,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/youtube.readonly",
 ]
 ANALYTICS = "https://www.googleapis.com/auth/yt-analytics.readonly"
+MANAGE = "https://www.googleapis.com/auth/youtube.force-ssl"  # lets publish.py make an approved video public
 
 
 def channel(creds: object) -> str:
@@ -67,7 +68,7 @@ def main() -> None:
             raise ValueError("OAuth client changed")
         expected = channel(Credentials(token=None, token_uri="https://oauth2.googleapis.com/token",
                                        **{k: old[k] for k in ("client_id", "client_secret", "refresh_token")}))
-    scopes = SCOPES + ([ANALYTICS] if args.analytics else [])
+    scopes = SCOPES + ([ANALYTICS, MANAGE] if args.analytics else [])
     flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRET_PATH), scopes)
     creds = flow.run_local_server(port=0, prompt="consent", access_type="offline",
                                   authorization_prompt_message=None, timeout_seconds=300)
