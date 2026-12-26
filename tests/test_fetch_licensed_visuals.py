@@ -147,6 +147,12 @@ class LicensedVisuals(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no longer matches"):
             validate(self.job, timeline)
 
+    def test_archive_photos_are_off_by_default(self):
+        with patch.object(visuals.requests, "Session", side_effect=lambda: Commons()):
+            result = visuals.build(self.job)
+        self.assertTrue(all(s.get("generated") for s in result["sources"].values()))
+        self.assertEqual(self.draws, 40)
+
     def test_busy_search_is_an_error_not_an_empty_result(self):
         class Busy(Commons):
             def get(self, url, **kwargs):

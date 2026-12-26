@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 from PIL import Image, ImageChops, ImageStat, UnidentifiedImageError
 import requests
 
-from config import WORK
+from config import ARCHIVE_PHOTOS, WORK
 import scenes
 from visual_plan import AUTO_SOURCE, STORY_KEYS, digest, validate
 import visual_query
@@ -277,7 +277,7 @@ def build(job: Path = WORK, session: requests.Session | None = None) -> dict:
     client = session or requests.Session()
     cache = IMAGE_CACHE_DIR if session is None else None
     used: set[str] = set()
-    found = {key: photos(sub, client, cache, used)
+    found = {key: photos(sub, client, cache, used) if ARCHIVE_PHOTOS or session else []
              for key, sub in zip(STORY_KEYS, script["subtopics"])}
     seen = scenes.Seen()
     for key in STORY_KEYS:

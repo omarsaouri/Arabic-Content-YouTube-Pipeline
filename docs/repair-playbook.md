@@ -303,7 +303,3 @@ marked as examples.
 before 2026-12-26 while the unit tests passed on a fake that was one. Use
 `contextlib.closing`. Check: `python scripts/openai_metered.py` in the main checkout
 must print PASS (a free model lookup).
-
-## Wikimedia trending fails every night at 02:00
-
-Yesterday's page views are not published yet at that hour. Retries use the day before.

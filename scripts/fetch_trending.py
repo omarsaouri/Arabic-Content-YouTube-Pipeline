@@ -71,14 +71,9 @@ def _save_trends(path: pathlib.Path, items: list[dict]) -> None:
 
 ATTEMPTS = 3          # bounded retries, per source — never a while-true loop
 BACKOFF = 3            # seconds, multiplied by attempt number
-UA = {"User-Agent": "arabic-content-pipeline/1.0 (personal YouTube automation)"}
 
-WIKI_TOP_N = 20
 YT_MAX_RESULTS = 15
 YT_REGIONS = ["EG", "SA", "AE", "MA", "JO"]
-
-NOISE_PREFIXES = ("Special:", "خاص:", "Portal:", "بوابة:", "Wikipedia:", "ويكيبيديا:")
-NOISE_EXACT = {"Main_Page", "الصفحة_الرئيسية"}
 
 # YouTube's "most popular" chart skews heavily toward these categories, which are
 # structurally irrelevant to this channel's history/geography/dish/folklore/economic
@@ -97,44 +92,8 @@ YT_NOISE_CATEGORY_IDS = {
 }
 
 
-def _is_noise(title: str) -> bool:
-    return title in NOISE_EXACT or title.startswith(NOISE_PREFIXES)
-
-
 def _is_noisy_category(category_id: str) -> bool:
     return category_id in YT_NOISE_CATEGORY_IDS
-
-
-def fetch_wikimedia_trending() -> tuple[list[dict], bool]:
-    """Top Arabic Wikipedia articles from yesterday (today isn't aggregated yet)."""
-    for attempt in range(1, ATTEMPTS + 1):
-        # At 02:00 yesterday is often not published yet, so retries use the day before.
-        day = datetime.date.today() - datetime.timedelta(days=min(attempt, 2))
-        url = ("https://wikimedia.org/api/rest_v1/metrics/pageviews/top/ar.wikipedia.org/"
-               f"all-access/{day:%Y/%m/%d}")
-        try:
-            r = requests.get(url, headers=UA, timeout=20)
-            r.raise_for_status()
-            articles = r.json()["items"][0]["articles"]
-            break
-        except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
-            print(f"  wikimedia trending failed (attempt {attempt}/{ATTEMPTS}): "
-                  f"{type(exc).__name__}", file=sys.stderr)
-            if attempt < ATTEMPTS:
-                time.sleep(BACKOFF * attempt)
-    else:
-        print("TRENDING: wikimedia source exhausted retries, yielding nothing", file=sys.stderr)
-        return [], False
-
-    out = []
-    for a in articles:
-        title = a.get("article", "")
-        if not title or _is_noise(title):
-            continue
-        out.append({"title": title.replace("_", " "), "source": "wikimedia"})
-        if len(out) >= WIKI_TOP_N:
-            break
-    return out, bool(out)
 
 
 def fetch_youtube_trending() -> tuple[list[dict], bool]:
@@ -209,67 +168,34 @@ def main() -> None:
         return
 
     # Degraded sources can still inform this job. A future job should retry them.
-    wiki_items, wiki_complete = fetch_wikimedia_trending()
     try:
-        yt_items, yt_complete = fetch_youtube_trending()
+        trending, complete = fetch_youtube_trending()
     except Exception as exc:
         # Never let an OAuth error dump its payload to the stage log.
         print(f"TRENDING: YouTube unavailable ({type(exc).__name__})", file=sys.stderr)
-        yt_items, yt_complete = [], False
-    trending = wiki_items + yt_items
+        trending, complete = [], False
 
     if not trending:
-        print("TRENDING: both sources yielded nothing — proceeding with empty trending.json "
+        print("TRENDING: nothing found — proceeding with empty trending.json "
               "(advisory only, not a pipeline failure)", file=sys.stderr)
 
     (WORK / "trending.json").write_text(
         json.dumps(trending, ensure_ascii=False, indent=2), encoding="utf-8")
-    if cache_path is not None and trending and wiki_complete and yt_complete:
+    if cache_path is not None and trending and complete:
         try:
             _save_trends(cache_path, trending)
         except OSError as exc:
             print(f"TRENDING: cache write skipped: {type(exc).__name__}", file=sys.stderr)
-    print(f"Trending fetched: {len(wiki_items)} wikimedia, {len(yt_items)} youtube "
-          f"({len(trending)} total) -> {WORK}/trending.json")
+    print(f"Trending fetched: {len(trending)} youtube -> {WORK}/trending.json")
 
 
 def _self_check() -> None:
     """ponytail: exercise the noise filter and output shape without hitting the network."""
-    assert _is_noise("Main_Page")
-    assert _is_noise("الصفحة_الرئيسية")
-    assert _is_noise("Special:Search")
-    assert _is_noise("خاص:بحث")
-    assert _is_noise("Portal:Sports")
-    assert _is_noise("بوابة:رياضة")
-    assert _is_noise("Wikipedia:About")
-    assert _is_noise("ويكيبيديا:عن")
-    assert not _is_noise("جامعة_القاهرة")
-
     assert _is_noisy_category("10")  # Music
     assert _is_noisy_category("20")  # Gaming
     assert not _is_noisy_category("25")  # News & Politics
     assert not _is_noisy_category("27")  # Education
     assert not _is_noisy_category("")  # missing categoryId — don't over-filter
-
-    fake_articles = [
-        {"article": "Main_Page"},
-        {"article": "Special:Search"},
-        {"article": "جامعة_القاهرة"},
-        {"article": "أحمد_زويل"},
-    ]
-    filtered = []
-    for a in fake_articles:
-        title = a["article"]
-        if not title or _is_noise(title):
-            continue
-        filtered.append({"title": title.replace("_", " "), "source": "wikimedia"})
-    assert filtered == [
-        {"title": "جامعة القاهرة", "source": "wikimedia"},
-        {"title": "أحمد زويل", "source": "wikimedia"},
-    ], filtered
-    for item in filtered:
-        assert set(item) == {"title", "source"}
-        assert item["source"] in {"wikimedia", "youtube"}
 
     print("fetch_trending self-check ok")
 
