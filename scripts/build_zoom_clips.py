@@ -105,7 +105,8 @@ def add_reminder_overlay(clip_path: pathlib.Path, duration: float) -> None:
     """Composite the subscribe/like badge onto an existing clip in place: fade in,
     hold, fade out, timed relative to that clip's own start (not the video timeline).
 
-    Bounds the output with an explicit `-t {duration}` rather than `-shortest`: the
+    Bounds the output with an exact frame count (seconds rounded to three decimals can
+    add a frame) rather than `-shortest`: the
     badge input is an infinitely-looped image (`-loop 1`), and `-shortest` does not
     reliably terminate encoding at the main input's EOF once both streams are merged
     through a filter_complex — it ran unbounded past 6+ hours of "6-second" output in
@@ -125,7 +126,7 @@ def add_reminder_overlay(clip_path: pathlib.Path, duration: float) -> None:
     )
     tmp = clip_path.with_suffix(".tmp.mp4")
     _run(["ffmpeg", "-y", "-i", str(clip_path), "-loop", "1", "-i", str(REMINDER_PATH),
-          "-filter_complex", filter_complex, "-map", "[outv]", "-t", f"{duration:.3f}",
+          "-filter_complex", filter_complex, "-map", "[outv]", "-frames:v", str(round(duration * FPS)),
           *ENCODE, str(tmp)])
     tmp.replace(clip_path)
 
@@ -254,7 +255,7 @@ def overlay(clip: pathlib.Path, badges: list[tuple[pathlib.Path, float, float, s
                      f"enable='between(t,{start:.3f},{out + LABEL_FADE:.3f})'[v{i}]")
         last = f"[v{i}]"
     tmp = clip.with_suffix(".tmp.mp4")
-    _run([*command, "-filter_complex", ";".join(chain), "-map", last, "-t", f"{duration:.3f}",
+    _run([*command, "-filter_complex", ";".join(chain), "-map", last, "-frames:v", str(round(duration * FPS)),
           *ENCODE, str(tmp)])
     tmp.replace(clip)
 
@@ -426,9 +427,12 @@ def _self_check_reminder() -> None:
     REMINDER_PATH = badge_path
     clip = CLIPS_DIR / "selfcheck_reminder.mp4"
     try:
-        _run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s={CANVAS_W}x{CANVAS_H}:d=13",
-              *ENCODE, str(clip)])
-        add_reminder_overlay(clip, 13.0)
+        _run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s={CANVAS_W}x{CANVAS_H}:r={FPS}:d=13",
+              "-frames:v", "389", *ENCODE, str(clip)])
+        add_reminder_overlay(clip, 389 / FPS)  # 12.9666...: rounds up in milliseconds
+        assert_clip_frames(clip, 389)
+        overlay(clip, [(badge_path, 1.5, 1.0, "0:0")], 389 / FPS)
+        assert_clip_frames(clip, 389)
         px, py = CANVAS_W - REMINDER_MARGIN - 20, REMINDER_MARGIN + 20
         for t, expect_visible in [(1.0, False), (REMINDER_DELAY + REMINDER_FADE + 0.5, True), (12.5, False)]:
             frame = CLIPS_DIR / f"selfcheck_reminder_{t}.png"
