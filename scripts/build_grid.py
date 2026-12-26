@@ -109,8 +109,7 @@ def main() -> None:
 def _self_check() -> None:
     """ponytail: layout indexing and Arabic shaping are the two things that silently go wrong."""
     assert [bubble_center(i) for i in range(8)] == [
-        (240, 215), (720, 215), (1200, 215), (1680, 215),
-        (240, 640), (720, 640), (1200, 640), (1680, 640)]
+        (x, y) for y in (215, 640) for x in (1680, 1200, 720, 240)]
     # every bubble plus its ring fits inside the canvas
     for i in range(8):
         cx, cy = bubble_center(i)
