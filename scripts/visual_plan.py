@@ -9,7 +9,9 @@ from pathlib import Path
 
 from PIL import Image
 
-STORY_KEYS = [f"sub{i}" for i in range(8)]
+from formats import story_keys
+
+STORY_KEYS = [f"sub{i}" for i in range(8)]  # reviewed story packages only
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 ARABIC = re.compile(r"[ء-ي]")
 LICENSES = ({"CC0-1.0", "Public Domain"} |
@@ -17,7 +19,7 @@ LICENSES = ({"CC0-1.0", "Public Domain"} |
             {f"CC-BY-SA-{v}" for v in ("2.0", "2.5", "3.0", "4.0")})
 FPS = 30
 MIN_IMAGES = 5          # different pictures per segment in an automatic plan
-MOMENTS = range(8, 11)  # visual changes per segment
+MOMENTS = range(8, 16)  # visual changes per segment
 AUTO_SOURCE = "Wikimedia Commons metadata and labelled generated scenes"
 
 
@@ -63,22 +65,21 @@ def validate(job: Path, timeline: list[dict]) -> dict:
             or plan.get("script_sha256") != digest(job / "script.json")
             or plan.get("timeline_sha256") != digest(job / "timeline.json")):
         raise ValueError("Automated visual plan no longer matches script or timing")
-    if set(plan["segments"]) != set(STORY_KEYS):
-        raise ValueError("Visual plan needs sub0 through sub7 exactly")
+    keys = story_keys(timeline)
+    if set(plan["segments"]) != set(keys):
+        raise ValueError("Visual plan does not match the narrated parts")
     entries = {e["key"]: e for e in timeline}
-    if set(STORY_KEYS) - entries.keys():
-        raise ValueError("Missing story timeline")
     fingerprints: set[tuple] = set()
     crops_by_asset: dict[str, list[tuple[int, int, int, int]]] = {}
     moment_ids: set[str] = set()
     sources: dict[str, dict] = {}
     grid: dict[str, dict] = {}
-    for key in STORY_KEYS:
+    for key in keys:
         entry = entries[key]
         words = entry.get("words", [])
         shots = plan["segments"][key]
         if not isinstance(shots, list) or len(shots) not in MOMENTS or len(words) < len(shots):
-            raise ValueError(f"{key}: eight to ten shots and as many timed words required")
+            raise ValueError(f"{key}: eight to fifteen shots and as many timed words required")
         if "auto_source" in plan and len({s.get("sha256") for s in shots
                                           if isinstance(s, dict) and s.get("sha256")}) < MIN_IMAGES:
             raise ValueError(f"{key}: fewer than {MIN_IMAGES} different images")
@@ -187,4 +188,4 @@ def validate(job: Path, timeline: list[dict]) -> dict:
                        "asset": shot.get("asset"), "sha256": shot.get("sha256"),
                        "crop": shot.get("crop"), "text": shot.get("text"),
                        "source": shot["source"]}
-                      for key in STORY_KEYS for i, shot in enumerate(plan["segments"][key])]}
+                      for key in keys for i, shot in enumerate(plan["segments"][key])]}

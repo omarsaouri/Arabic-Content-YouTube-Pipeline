@@ -487,7 +487,7 @@ while :; do /bin/sleep .05; done
     def test_composed_resume(self) -> None:
         import json
         from tests.test_upload import Upload, make_test_key, sign_fixture
-        for name in ("studio", "visual_plan", "visual_query", "topics", "generate_script", "generate_idea", "critique_script",
+        for name in ("studio", "formats", "visual_plan", "visual_query", "topics", "generate_script", "generate_idea", "critique_script",
                      "upload_youtube", "update_state", "review_gate", "export_checks"):
             shutil.copy(Path("scripts") / (name + ".py"), self.root / "scripts")
         # This fixture exercises signed review and resume; media and plan
@@ -560,7 +560,7 @@ from config import WORK
 for f in ("grid.png", "final_video.mp4", "visual_attribution.json", "timeline.json"):
     shutil.copyfile("fixture/" + f, WORK / f)
 """)
-        with self.launch("--prepare-only", SKIP_UPLOAD="1") as p:
+        with self.launch("--prepare-only", SKIP_UPLOAD="1", VIDEO_FORMAT="object") as p:
             _, err = p.communicate(timeout=10)
             self.assertEqual(p.returncode, 0, err or next(self.root.glob("logs/*")).read_text())
         self.assertFalse((self.root / "inserts").exists())

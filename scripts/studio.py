@@ -57,6 +57,8 @@ def metadata(job: Path) -> dict:
         description += "\n\nالمشاهد المرسومة في هذا الفيديو مولّدة بالذكاء الاصطناعي وليست صورًا تاريخية حقيقية."
     if credits:
         description += "\n\nمصادر الصور والنصوص:\n" + "\n".join(credits)
+    if idea.get("sources"):
+        description += "\n\nالمصادر:\n" + "\n".join(f"{s['title']}: {s['url']}" for s in idea["sources"])
     if len(description.encode("utf-8")) > 5000:
         raise ValueError("Description plus required visual credits exceeds YouTube limit")
     return {"job": job.name, "topic": idea["topic"], "country": idea["country"],

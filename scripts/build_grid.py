@@ -7,6 +7,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps, features as pil_features
 
 from config import WORK
+import formats
 import visual_plan
 FONT_PATH = "assets/fonts/Cairo.ttf"
 FONT_WEIGHT = "Bold"                           # named instance of the Cairo variable font
@@ -66,6 +67,12 @@ def main() -> None:
     timeline = json.loads((WORK / "timeline.json").read_text(encoding="utf-8"))
     record = visual_plan.validate(WORK, timeline)
     subs = script["subtopics"]
+    if not formats.of(script).grid:
+        # Only one format shows the grid. The others keep a plain picture as the spare thumbnail.
+        picture = Image.open(WORK / record["grid"]["sub0"]["asset"]).convert("RGB")
+        ImageOps.fit(picture, (CANVAS_W, CANVAS_H), Image.LANCZOS).save(WORK / "grid.png")
+        print("No grid in this format")
+        return
     if len(subs) != COLS * ROWS:
         raise ValueError(f"grid holds exactly {COLS * ROWS} bubbles, script has {len(subs)}")
 

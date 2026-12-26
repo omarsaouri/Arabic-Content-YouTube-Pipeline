@@ -16,9 +16,10 @@ from PIL import Image, ImageChops, ImageStat, UnidentifiedImageError
 
 from models import ModelError, ask_json, make_images
 from prepared_inputs import write_atomic
-from visual_plan import STORY_KEYS, digest
+import formats
+from visual_plan import digest
 
-PER_SEGMENT = 5
+BATCH = 5           # pictures per Codex call, so one call stays well under its timeout
 ROUNDS = 3
 MIN_DIFFERENCE = 8  # mean grey-level gap (0-255) between 32x18 thumbnails
 STYLE = ("cinematic painted illustration, rich oil-paint texture, dramatic natural light, "
@@ -38,7 +39,7 @@ Rules:
 - Never ask for text, letters, numbers, captions, flags with writing, or a photograph.
 - Do not name a style; it is added later. No gore, no nudity.
 
-Return only JSON: {{"segments": {{"sub0": ["...", "..."], ... "sub7": [...]}}}}
+Return only JSON: {{"segments": {{"sub0": ["...", "..."], ... "{last}": [...]}}}}
 
 Narration:
 {narration}
@@ -61,13 +62,13 @@ class Seen:
         return True
 
 
-def validate_prompts(value: object) -> dict[str, list[str]]:
+def validate_prompts(value: object, keys: list[str], per_part: int) -> dict[str, list[str]]:
     segments = value.get("segments") if isinstance(value, dict) else None
-    if not isinstance(segments, dict) or set(segments) != set(STORY_KEYS):
-        raise ValueError("Scene prompts need sub0 through sub7")
+    if not isinstance(segments, dict) or set(segments) != set(keys):
+        raise ValueError(f"Scene prompts need exactly {', '.join(keys)}")
     for key, prompts in segments.items():
-        if not isinstance(prompts, list) or len(prompts) != PER_SEGMENT:
-            raise ValueError(f"{key}: exactly {PER_SEGMENT} scene prompts required")
+        if not isinstance(prompts, list) or len(prompts) != per_part:
+            raise ValueError(f"{key}: exactly {per_part} scene prompts required")
         for prompt in prompts:
             if (not isinstance(prompt, str) or not 20 <= len(prompt) <= 450
                     or any(c in prompt for c in "\r\n\x00")):
@@ -79,20 +80,22 @@ def validate_prompts(value: object) -> dict[str, list[str]]:
 
 def load_prompts(job: Path, script: dict) -> dict[str, list[str]]:
     path = job / "scenes.json"
+    keys = [f"sub{i}" for i in range(len(script["subtopics"]))]
+    per_part = formats.of(script).images
     script_sha = digest(job / "script.json")
     if path.exists():
         saved = json.loads(path.read_text(encoding="utf-8"))
         if saved.get("script_sha256") != script_sha:
             raise ValueError("Saved scene prompts belong to a different script")
-        return validate_prompts(saved)
+        return validate_prompts(saved, keys, per_part)
     narration = "\n\n".join(f"{key}: {sub['narration']}"
-                            for key, sub in zip(STORY_KEYS, script["subtopics"]))
-    request = PROMPT.format(n=PER_SEGMENT, narration=narration)
+                            for key, sub in zip(keys, script["subtopics"]))
+    request = PROMPT.format(n=per_part, last=keys[-1], narration=narration)
     try:
-        segments = validate_prompts(ask_json(request))
+        segments = validate_prompts(ask_json(request), keys, per_part)
     except ValueError as exc:
         print(f"Scene prompts rejected once: {exc}", file=sys.stderr)
-        segments = validate_prompts(ask_json(f"{request}\nThe previous answer failed: {exc}\n"))
+        segments = validate_prompts(ask_json(f"{request}\nThe previous answer failed: {exc}\n"), keys, per_part)
     write_atomic(path, {"script_sha256": script_sha, "style": STYLE, "segments": segments})
     return segments
 
@@ -115,15 +118,16 @@ def build(job: Path, script: dict, needed: dict[str, int],
     ready: dict[tuple[str, int], Image.Image] = {}
     reason = "missing or near-duplicate images"
     for round_number in range(1, ROUNDS + 1):
-        for key in STORY_KEYS:
+        for key in needed:
             wanted = [i for i in range(needed[key]) if (key, i) not in ready]
             missing = [i for i in wanted if not (folder / f"{key}-{i}.png").is_file()]
-            if missing:
+            for start in range(0, len(missing), BATCH):
+                batch = missing[start:start + BATCH]
                 with tempfile.TemporaryDirectory() as scratch:
                     again = ("" if round_number == 1 else
                              " Use a clearly different composition and camera angle.")
                     try:
-                        paths = make_images([segments[key][i] + again for i in missing],
+                        paths = make_images([segments[key][i] + again for i in batch],
                                             STYLE, Path(scratch))
                     except ModelError as exc:
                         reason = str(exc)
@@ -131,7 +135,7 @@ def build(job: Path, script: dict, needed: dict[str, int],
                         if reason in ("limit", "auth"):
                             raise
                         continue
-                    for i, path in zip(missing, paths):
+                    for i, path in zip(batch, paths):
                         if path is not None:
                             shutil.move(path, folder / f"{key}-{i}.png")
             for i in wanted:
@@ -149,4 +153,4 @@ def build(job: Path, script: dict, needed: dict[str, int],
     return {key: [(ready[key, i], {"generated": True, "tool": "ChatGPT image generation (Codex)",
                                    "prompt": segments[key][i],
                                    "claim": "AI-generated illustration, not a historical image"})
-                  for i in range(needed[key])] for key in STORY_KEYS}
+                  for i in range(needed[key])] for key in needed}

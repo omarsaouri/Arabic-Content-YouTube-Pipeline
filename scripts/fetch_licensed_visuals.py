@@ -22,7 +22,8 @@ import requests
 
 from config import ARCHIVE_PHOTOS, WORK
 import scenes
-from visual_plan import AUTO_SOURCE, STORY_KEYS, digest, validate
+import formats
+from visual_plan import AUTO_SOURCE, digest, validate
 import visual_query
 
 API = "https://commons.wikimedia.org/w/api.php"
@@ -226,11 +227,6 @@ def distinct_halves(image: Image.Image) -> bool:
     return ImageStat.Stat(ImageChops.difference(a, b)).mean[0] >= 12
 
 
-# Five pictures become eight moments: each full view once, plus three close-ups.
-SEQUENCE = ((0, False), (1, False), (1, True), (2, False), (3, False), (3, True),
-            (4, False), (0, True))
-
-
 def photos(sub: dict, client: requests.Session, cache: Path | None,
            used: set[str]) -> list[tuple[Image.Image, dict]]:
     """Up to MAX_PHOTOS proven photos. An unavailable archive is logged, not fatal."""
@@ -269,20 +265,21 @@ def build(job: Path = WORK, session: requests.Session | None = None) -> dict:
         raise ValueError("Visual plan already exists; never replace job visuals")
     script = json.loads((job / "script.json").read_text(encoding="utf-8"))
     timeline = json.loads((job / "timeline.json").read_text(encoding="utf-8"))
-    if len(script.get("subtopics", [])) != 8:
-        raise ValueError("Expected eight story subtopics")
+    fmt = formats.of(script)
+    keys = formats.story_keys(timeline)
+    if len(script.get("subtopics", [])) != len(keys):
+        raise ValueError("Script and narration have different parts")
+    sequence = formats.sequence(fmt.images, fmt.moments)
     entries = {entry["key"]: entry for entry in timeline}
-    if set(STORY_KEYS) - entries.keys():
-        raise ValueError("Missing story timing")
     client = session or requests.Session()
     cache = IMAGE_CACHE_DIR if session is None else None
     used: set[str] = set()
     found = {key: photos(sub, client, cache, used) if ARCHIVE_PHOTOS or session else []
-             for key, sub in zip(STORY_KEYS, script["subtopics"])}
+             for key, sub in zip(keys, script["subtopics"])}
     seen = scenes.Seen()
-    for key in STORY_KEYS:
+    for key in keys:
         found[key] = [(p, s) for p, s in found[key] if seen.add(p)]
-    drawn = scenes.build(job, script, {k: scenes.PER_SEGMENT - len(found[k]) for k in STORY_KEYS}, seen)
+    drawn = scenes.build(job, script, {k: fmt.images - len(found[k]) for k in keys}, seen)
     with tempfile.TemporaryDirectory(prefix=".licensed-", dir=job) as scratch:
         folder = Path(scratch)
         (folder / "visual_assets").mkdir()
@@ -291,7 +288,7 @@ def build(job: Path = WORK, session: requests.Session | None = None) -> dict:
         plan = {"schema": 1, "auto_source": AUTO_SOURCE,
                 "script_sha256": digest(job / "script.json"),
                 "timeline_sha256": digest(job / "timeline.json"), "segments": {}}
-        for key in STORY_KEYS:
+        for key in keys:
             entry = entries[key]
             duration = float(entry["duration"])
             # Open and close on a scene; put photos in the middle as evidence.
@@ -304,10 +301,10 @@ def build(job: Path = WORK, session: requests.Session | None = None) -> dict:
                                picture.width, picture.height))
             shots = []
             previous = -1
-            for index, (which, detail) in enumerate(SEQUENCE):
+            for index, (which, detail) in enumerate(sequence):
                 path, source, sha, width, height = assets[which]
                 previous = 0 if index == 0 else word_at(
-                    entry["words"], float(entry["start"]) + index * duration / len(SEQUENCE),
+                    entry["words"], float(entry["start"]) + index * duration / len(sequence),
                     duration / 25, previous)
                 shot = {"id": f"{key}-moment-{index}", "kind": "detail" if detail else "image",
                         "word_index": previous, "asset": path, "sha256": sha, "source": source}
@@ -324,7 +321,7 @@ def build(job: Path = WORK, session: requests.Session | None = None) -> dict:
         os.replace(folder / "visual_assets", job / "visual_assets")
         os.link(candidate_plan, plan_path)
     total = sum(len(v) for v in found.values())
-    print(f"Visuals: {total} archive photos, {len(STORY_KEYS) * scenes.PER_SEGMENT - total} generated scenes")
+    print(f"Visuals: {total} archive photos, {len(keys) * fmt.images - total} generated scenes")
     return validate(job, timeline)
 
 

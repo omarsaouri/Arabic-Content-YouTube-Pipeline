@@ -1,22 +1,26 @@
 """Stage 2 — write the MSA narration script via the subscription CLI."""
 import json
 import pathlib
-import random
 import re
 import statistics
 import sys
 
 from prepared_inputs import write_atomic
+import formats
 from models import ask_json
 import visual_query
 
 from config import WORK
-N_SUBTOPICS = 8
 TITLE_MAX_CHARS = 70
 # The current voice speaks about 1.58 words per second (measured 2026-12-26), so this is
 # roughly 7:15 to 8:50. The owner's target is 7 to 9 minutes.
 MIN_WORDS, MAX_WORDS = 690, 835
 MIN_SEGMENT_WORDS = 66  # the visual plan needs 40 seconds per segment
+
+
+def shortest_part(fmt: formats.Format) -> int:
+    """Each picture change needs about 5 seconds, so longer formats need longer parts."""
+    return max(MIN_SEGMENT_WORDS, fmt.moments * 8)
 
 # §3(a) burstiness proxy: stddev of per-sentence word counts within a segment.
 # Conservative/low on purpose — this heuristic is tuned empirically from real output,
@@ -43,9 +47,6 @@ BANNED_PHRASES = (
 # §3 bounded regenerate loop, mirroring ask_json's own bounded-retry philosophy.
 SCRIPT_GEN_ATTEMPTS = 3
 
-# §4 structural-variety choices, picked fresh per run (no seed — daily cron wants variety).
-REVEAL_SHAPES = ("chronological", "reveal-first")
-
 PROMPT_TMPL = """
 Write a fluent Modern Standard Arabic (الفصحى) narration script for a YouTube
 video. Name the familiar subject in the title. Explicitly label legends.
@@ -56,35 +57,31 @@ Country: {country}
 Topic: {topic}
 Specific anchor: {anchor}
 
-Structural instructions for this run (vary the arc — don't default to the same shape
-every time):
-- Subtopic #{twist_index} should carry the most surprising or reveal-like beat of the
-  video — the fact most likely to make a viewer stop scrolling.
-- Overall structure: {structure_instruction}
+Format of this video. Follow it closely, because every video on the channel uses a
+different one:
+{structure}
 
 Return ONLY raw JSON in exactly this shape, no markdown fences:
 {{
-  "video_title": "short catchy Arabic YouTube title, <={title_max} characters",
+  "video_title": "short catchy Arabic YouTube title, <={title_max} characters. It {title_style}",
   "description": "2-3 sentence Arabic YouTube description",
   "intro": "30-40 Arabic words. The first sentence drops the viewer into the single
             most surprising true moment of the story. No greeting, no channel name.
             By the third sentence promise one concrete thing the viewer will learn
             by the end, which the script must deliver",
   "subtopics": [
-    {{"bubble_title": "2-3 word Arabic label for the on-screen bubble",
+    {{"bubble_title": "{label}, in Arabic",
       "image_prompt_en": "flood in Jeddah 2009",
       "visual_evidence": {{"subject_en": "flood", "place_en": "Jeddah",
                            "event_year": 2009}},
-      "narration": "75-92 Arabic words, natural spoken register, vivid but
+      "narration": "{low}-{high} Arabic words, natural spoken register, vivid but
                     factual. Lead into the next one in varied ways: an unresolved
                     fact, a reversal, a cut to another place. At most two of
                     the {n} segments may end with a question"}},
-    ... exactly {n} of these, one per sub-topic ...
+    ... exactly {n} of these, one per part ...
   ],
-  "outro": "20-30 Arabic words of closing narration that pays off the intro's promise. Must end on
-           one simple, concrete question directly about this video's story subject,
-           explicitly inviting the viewer to answer in the comments"
-}}
+  "outro": "20-30 Arabic words of closing narration that pays off the intro's promise. {ending}"
+}}{verdict_rule}
 
 Replace the example values for every subtopic. Use exactly three visual_evidence
 keys: subject_en, place_en and event_year.
@@ -112,7 +109,7 @@ historical event.
 Total length across intro, every narration and outro: {min_words} to {max_words} words.
 
 Use natural spoken MSA, no overly literary/written register.
-Keep every bubble_title under 18 characters so it fits under the on-screen bubble.
+Keep every bubble_title under {label_max} characters so it fits on screen.
 
 Sentence rhythm (applies to intro, every subtopic narration, and outro):
 - Prefer several short, syntactically self-contained sentences over one long compound
@@ -135,17 +132,6 @@ Diacritization (tashkeel):
 
 SUBTOPIC_KEYS = ("bubble_title", "image_prompt_en", "narration")
 TOP_KEYS = ("video_title", "description", "intro", "subtopics", "outro")
-
-
-def choose_structural_features() -> dict:
-    """§4: pick a small combination of documentary-appropriate structural features.
-
-    Factored out from main() so it's testable in isolation without a Claude call.
-    """
-    return {
-        "twist_index": random.randint(1, N_SUBTOPICS),
-        "structure": random.choice(REVEAL_SHAPES),
-    }
 
 
 def _sentence_word_counts(text: str) -> list[int]:
@@ -186,13 +172,20 @@ def validate_script(script: object, *, require_visual_evidence: bool = False) ->
             raise ValueError(f"script is missing a non-empty '{key}'")
 
     subs = script["subtopics"]
-    if not isinstance(subs, list) or len(subs) != N_SUBTOPICS:
-        raise ValueError(f"expected exactly {N_SUBTOPICS} subtopics, got "
+    if script.get("format", "object") not in formats.FORMATS:
+        raise ValueError("unknown video format")
+    fmt = formats.of(script)
+    if not isinstance(subs, list) or len(subs) != fmt.parts:
+        raise ValueError(f"expected exactly {fmt.parts} subtopics, got "
                          f"{len(subs) if isinstance(subs, list) else type(subs).__name__}")
     for i, sub in enumerate(subs):
         for key in SUBTOPIC_KEYS:
             if not isinstance(sub, dict) or not str(sub.get(key, "")).strip():
                 raise ValueError(f"subtopic {i} is missing a non-empty '{key}'")
+    if fmt.verdicts:
+        verdicts = [sub.get("verdict") for sub in subs]
+        if set(verdicts) - set(formats.VERDICTS) or len(set(verdicts)) < 2:
+            raise ValueError(f"each subtopic needs a verdict from {list(formats.VERDICTS)}, not all the same")
     has_evidence = any("visual_evidence" in sub for sub in subs)
     if require_visual_evidence or has_evidence:
         for i, sub in enumerate(subs):
@@ -227,22 +220,19 @@ def check_length(script: dict) -> None:
 def main() -> None:
     idea = json.loads((WORK / "idea.json").read_text(encoding="utf-8"))
 
+    name = idea.get("format", "object")
+    fmt = formats.FORMATS[name]
+    print(f"Format: {name}")
     previous_error = None
     for attempt in range(1, SCRIPT_GEN_ATTEMPTS + 1):
-        features = choose_structural_features()
-        print(f"Structural features (attempt {attempt}/{SCRIPT_GEN_ATTEMPTS}): "
-              f"twist_index={features['twist_index']}, structure={features['structure']}")
-        structure_instruction = (
-            "state the most surprising fact early (reveal-first), then unpack how it "
-            "came to be across the remaining subtopics"
-            if features["structure"] == "reveal-first"
-            else "tell it in strict chronological order"
-        )
         prompt = PROMPT_TMPL.format(
             country=idea["country"], topic=idea["topic"],
-            anchor=idea.get("specific_anchor", ""), n=N_SUBTOPICS, title_max=TITLE_MAX_CHARS,
-            twist_index=features["twist_index"],
-            structure_instruction=structure_instruction,
+            anchor=idea.get("specific_anchor", ""), n=fmt.parts, title_max=TITLE_MAX_CHARS,
+            structure=fmt.structure, title_style=fmt.title, ending=fmt.ending,
+            low=fmt.words[0], high=fmt.words[1], label=fmt.label or "2-3 word name of this part",
+            label_max=18 if fmt.grid else 26,
+            verdict_rule=("\nEach part also has \"verdict\": exactly one of "
+                          + ", ".join(formats.VERDICTS) + "." if fmt.verdicts else ""),
             min_words=MIN_WORDS, max_words=MAX_WORDS,
             generic_subjects=", ".join(sorted(visual_query.GENERIC_SUBJECT)),
             generic_places=", ".join(sorted(visual_query.GENERIC_PLACE)),
@@ -254,12 +244,14 @@ def main() -> None:
                 f"Validation error: {previous_error}\n"
             )
         candidate = ask_json(prompt, record_writer=True)
+        if isinstance(candidate, dict):
+            candidate["format"] = name
         try:
             script = validate_script(candidate, require_visual_evidence=True)
             short = [i for i, sub in enumerate(script["subtopics"])
-                     if len(sub["narration"].split()) < MIN_SEGMENT_WORDS]
+                     if len(sub["narration"].split()) < shortest_part(fmt)]
             if short:
-                raise ValueError(f"subtopics {short} have fewer than {MIN_SEGMENT_WORDS} words")
+                raise ValueError(f"subtopics {short} have fewer than {shortest_part(fmt)} words")
             try:
                 check_length(script)
             except ValueError as exc:
@@ -280,7 +272,7 @@ def main() -> None:
     write_atomic(WORK / "script.json", script)
     words = sum(len(s["narration"].split()) for s in script["subtopics"])
     print(f"Script generated: '{script['video_title']}' "
-          f"({N_SUBTOPICS} subtopics, ~{words} narration words)")
+          f"({fmt.parts} parts, ~{words} narration words)")
 
 
 def _self_check() -> None:
@@ -289,7 +281,7 @@ def _self_check() -> None:
     good = {
         "video_title": "عنوان", "description": "وصف", "intro": varied_narration, "outro": varied_narration,
         "subtopics": [{"bubble_title": f"ب{i}", "image_prompt_en": "x", "narration": varied_narration}
-                      for i in range(N_SUBTOPICS)],
+                      for i in range(8)],
     }
     assert validate_script(json.loads(json.dumps(good)))
     for mutate, why in [
@@ -322,18 +314,27 @@ def _self_check() -> None:
 
     for size, fits in ((60, False), (80, True), (120, False)):
         sized = {"intro": "ك " * 35, "outro": "ك " * 25,
-                 "subtopics": [{"narration": "ك " * size}] * N_SUBTOPICS}
+                 "subtopics": [{"narration": "ك " * size}] * 8}
         try:
             check_length(sized)
             assert fits, size
         except ValueError:
             assert not fits, size
 
-    # §4: structural feature selection always produces a valid combination.
-    for _ in range(20):
-        features = choose_structural_features()
-        assert 1 <= features["twist_index"] <= N_SUBTOPICS
-        assert features["structure"] in REVEAL_SHAPES
+    # Every format must be able to satisfy the length rules it is given.
+    for name, fmt in formats.FORMATS.items():
+        assert shortest_part(fmt) <= fmt.words[0], name
+        assert MIN_WORDS <= fmt.parts * fmt.words[0] + 60 and fmt.parts * fmt.words[1] + 65 <= MAX_WORDS, name
+        assert formats.sequence(fmt.images, fmt.moments)
+    myth = json.loads(json.dumps(good)) | {"format": "myth", "subtopics": good["subtopics"][:4]}
+    for verdicts, fits in ((["حقيقة", "خرافة", "خرافة", "حقيقة"], True), (["خرافة"] * 4, False),
+                           ([None] * 4, False)):
+        myth["subtopics"] = [dict(sub, verdict=v) for sub, v in zip(good["subtopics"], verdicts)]
+        try:
+            validate_script(myth)
+            assert fits, verdicts
+        except ValueError:
+            assert not fits, verdicts
 
     print("generate_script self-check ok")
 

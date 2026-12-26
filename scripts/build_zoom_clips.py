@@ -8,6 +8,7 @@ import sys
 from PIL import Image, ImageDraw, features as pil_features
 
 from config import WORK
+import formats
 import visual_plan
 CLIPS_DIR = WORK / "clips"
 
@@ -17,13 +18,14 @@ MAX_ZOOM = 1.9
 EASE_FRAMES = 20   # ~0.67s ease in/out at 30fps
 ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
 
-# Mid-video subscribe/like reminder — a brief top-right badge composited onto subtopic
-# #4's clip (sub3, 4th of 8), generated once by generate_channel_branding.py and reused
+# Mid-video subscribe/like reminder — a brief top-right badge composited onto the
+# middle part's clip, generated once by generate_channel_branding.py and reused
 # daily as a static overlay.
 GRID_HOLD = 3.0        # seconds of chapter grid that close the intro
-REMINDER_KEY = "sub3"
+LABEL_AT, LABEL_HOLD, LABEL_FADE = 0.8, 3.6, 0.3
+VERDICT_HOLD = 4.0     # seconds a myth verdict stays at the end of its part
 REMINDER_PATH = pathlib.Path("branding/reminder_overlay.png")
-REMINDER_DELAY = 2.0    # seconds into the clip before the badge starts fading in
+REMINDER_DELAY = 8.0    # seconds into the clip, after the part label has gone
 REMINDER_HOLD = 3.0     # seconds fully visible
 REMINDER_FADE = 0.4     # seconds each of fade-in and fade-out
 REMINDER_MARGIN = 40    # px from the top/right edge
@@ -193,15 +195,17 @@ def build_story_clip(entry: dict, shots: list[dict]) -> pathlib.Path:
                         for s in shots[1:]] + [total_frames]
     if any(b <= a for a, b in zip(boundaries, boundaries[1:])):
         raise ValueError(f"{key}: shot frame boundaries overlap")
-    positions = json.loads((WORK / "bubble_positions.json").read_text(encoding="utf-8"))
-    point = positions[key.removeprefix("sub")]
+    zooms = WORK / "bubble_positions.json"  # written only by the format that shows the grid
+    point = (json.loads(zooms.read_text(encoding="utf-8"))[key.removeprefix("sub")]
+             if zooms.exists() else None)
     parts = []
     for i, shot in enumerate(shots):
         out = CLIPS_DIR / f"{key}_shot{i:02d}.mp4"
         card = CLIPS_DIR / f"{key}_card{i:02d}.png" if shot["kind"] == "text" else None
         if card:
             card_image(shot["text"], card)
-        transition = (("in", point["cx"], point["cy"]) if i == 0 else
+        transition = (None if point is None else
+                      ("in", point["cx"], point["cy"]) if i == 0 else
                       ("out", point["cx"], point["cy"]) if i == len(shots) - 1 else None)
         _run(shot_command(shot, WORK, boundaries[i + 1] - boundaries[i], out, card,
                           transition))
@@ -218,13 +222,64 @@ def concat_parts(key: str, parts: list[pathlib.Path]) -> pathlib.Path:
     return out
 
 
-def intro_cuts(entry: dict, pictures: int, total: int) -> list[int]:
-    """Frame boundaries: one picture per cut on a spoken word, then the grid for GRID_HOLD."""
+def label_image(text: str, accent: tuple[int, int, int], path: pathlib.Path, solid: bool) -> None:
+    """A text badge. Solid badges are verdicts; the others are part labels."""
+    import build_grid
+    size = 110 if solid else 62
+    font = build_grid.load_font(size)
+    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    while probe.textlength(text, font=font, direction="rtl") > 1100:
+        size -= 4
+        font = build_grid.load_font(size)
+    width = round(probe.textlength(text, font=font, direction="rtl")) + 90
+    height = round(size * 1.75)
+    image = Image.new("RGBA", (width, height), (*accent, 240) if solid else (14, 14, 18, 215))
+    draw = ImageDraw.Draw(image)
+    if not solid:
+        draw.rectangle((width - 12, 0, width, height), fill=(*accent, 255))
+    draw.text((width // 2 - (0 if solid else 6), height // 2), text, font=font, fill="white",
+              anchor="mm", direction="rtl")
+    image.save(path)
+
+
+def overlay(clip: pathlib.Path, badges: list[tuple[pathlib.Path, float, float, str]], duration: float) -> None:
+    """Fade badges in and out over one finished clip: (picture, start, hold, x:y)."""
+    command, chain, last = ["ffmpeg", "-y", "-i", str(clip)], [], "[0:v]"
+    for i, (picture, start, hold, position) in enumerate(badges, 1):
+        command += ["-loop", "1", "-framerate", str(FPS), "-i", str(picture)]
+        out = start + LABEL_FADE + hold
+        chain.append(f"[{i}:v]format=rgba,fade=t=in:st={start:.3f}:d={LABEL_FADE}:alpha=1,"
+                     f"fade=t=out:st={out:.3f}:d={LABEL_FADE}:alpha=1[b{i}];"
+                     f"{last}[b{i}]overlay={position}:"
+                     f"enable='between(t,{start:.3f},{out + LABEL_FADE:.3f})'[v{i}]")
+        last = f"[v{i}]"
+    tmp = clip.with_suffix(".tmp.mp4")
+    _run([*command, "-filter_complex", ";".join(chain), "-map", last, "-t", f"{duration:.3f}",
+          *ENCODE, str(tmp)])
+    tmp.replace(clip)
+
+
+def add_labels(clip: pathlib.Path, key: str, sub: dict, fmt: formats.Format, duration: float) -> None:
+    badges = []
+    if fmt.label and not fmt.grid:
+        path = CLIPS_DIR / f"{key}_label.png"
+        label_image(sub["bubble_title"], fmt.accent, path, solid=False)
+        badges.append((path, LABEL_AT, LABEL_HOLD, "W-w-60:60"))
+    if fmt.verdicts:
+        path = CLIPS_DIR / f"{key}_verdict.png"
+        label_image(sub["verdict"], formats.VERDICTS[sub["verdict"]], path, solid=True)
+        badges.append((path, duration - VERDICT_HOLD - 2 * LABEL_FADE, VERDICT_HOLD, "(W-w)/2:120"))
+    if badges:
+        overlay(clip, badges, duration)
+
+
+def intro_cuts(entry: dict, pictures: int, total: int, hold: float = GRID_HOLD) -> list[int]:
+    """Frame boundaries: one picture per cut on a spoken word, then the grid if it is held."""
     origin = float(entry["start"])
     starts = [round((float(w["start"]) - origin) * FPS) for w in entry["words"]]
-    end = total - round(GRID_HOLD * FPS)
+    end = total - round(hold * FPS)
     cuts = [0]
-    for i in range(1, pictures + 1):
+    for i in range(1, pictures + (1 if hold else 0)):
         target = end * i / pictures
         cut = min(starts, key=lambda s: abs(s - target))
         if cut - cuts[-1] >= FPS and total - cut >= FPS:
@@ -232,18 +287,29 @@ def intro_cuts(entry: dict, pictures: int, total: int) -> list[int]:
     return cuts + [total]
 
 
-def build_intro_clip(entry: dict, segments: dict, frames: int) -> pathlib.Path:
-    """A fast teaser of one picture per chapter, ending on the chapter grid."""
-    teasers = [segments[key][2] for key in visual_plan.STORY_KEYS if segments[key][2].get("asset")]
-    cuts = intro_cuts(entry, len(teasers), frames)
+def full_pictures(shots: list[dict]) -> list[dict]:
+    return [shot for shot in shots if shot["kind"] == "image"]
+
+
+def build_edge_clip(entry: dict, segments: dict, frames: int, fmt: formats.Format) -> pathlib.Path:
+    """Intro or outro from the story's own pictures, chosen by the format's opening."""
+    parts_ = [full_pictures(shots) for shots in segments.values()]
+    if entry["key"] == "outro":  # look back: beginning, turning point, end
+        teasers = [parts_[0][0], parts_[len(parts_) // 2][-1], parts_[-1][-1]]
+    elif fmt.opening == "all":
+        teasers = [pictures[1] for pictures in parts_]
+    else:
+        teasers = parts_[-2 if fmt.opening == "last" else len(parts_) // 2 + 1][:5]
+    hold = GRID_HOLD if fmt.grid and entry["key"] == "intro" else 0
+    cuts = intro_cuts(entry, len(teasers), frames, hold)
     grid = {"kind": "image", "asset": "grid.png"}
     parts = []
     for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
-        shot = grid if i == len(cuts) - 2 else teasers[i]
-        out = CLIPS_DIR / f"intro_shot{i:02d}.mp4"
+        shot = grid if hold and i == len(cuts) - 2 else teasers[i]
+        out = CLIPS_DIR / f"{entry['key']}_shot{i:02d}.mp4"
         _run(shot_command(shot, WORK, b - a, out))
         parts.append(out)
-    return concat_parts("intro", parts)
+    return concat_parts(entry["key"], parts)
 
 
 def main() -> None:
@@ -251,6 +317,9 @@ def main() -> None:
     record = visual_plan.validate(WORK, timeline)
     plan = json.loads((WORK / "visual_plan.json").read_text(encoding="utf-8"))
     CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    script = json.loads((WORK / "script.json").read_text(encoding="utf-8"))
+    fmt = formats.of(script)
+    reminder_key = f"sub{(len(timeline) - 2) // 2 - 1}"
 
     clip_order = []
     for entry in timeline:
@@ -261,13 +330,14 @@ def main() -> None:
         if key.startswith("sub"):
             out = build_story_clip(entry, plan["segments"][key])
             print(f"  {key}: {len(plan['segments'][key])} word-timed visual moments for {duration:.2f}s")
-            if key == REMINDER_KEY:
+            add_labels(out, key, script["subtopics"][int(key[3:])], fmt, frames / FPS)
+            if key == reminder_key:
                 add_reminder_overlay(out, frames / FPS)
                 print(f"  {key}: composited subscribe/like reminder overlay")
-        elif key == "intro":
-            out = build_intro_clip(entry, plan["segments"], frames)
-            print(f"  {key}: chapter teaser, then grid, for {duration:.2f}s")
-        else:  # the outro stays on the full grid
+        elif key == "intro" or not fmt.grid:
+            out = build_edge_clip(entry, plan["segments"], frames, fmt)
+            print(f"  {key}: story pictures for {duration:.2f}s")
+        else:  # the grid format closes on its grid
             out = build_static_clip(duration, key, frames)
             print(f"  {key}: static for {duration:.2f}s")
         assert_clip_frames(out, frames)
@@ -285,6 +355,7 @@ def _self_check() -> None:
     cuts = intro_cuts({"start": 5, "words": words}, 8, 22 * FPS)
     assert len(cuts) == 10 and cuts[0] == 0 and cuts[-1] == 660, cuts
     assert all(b - a >= FPS for a, b in zip(cuts, cuts[1:])), cuts
+    assert len(intro_cuts({"start": 5, "words": words}, 5, 22 * FPS, 0)) == 6
     """ponytail: renders real clips and reads back the frame at peak zoom — an off-by-one
     row/column in the zoom target is invisible until someone actually looks at it."""
     import build_grid
@@ -355,11 +426,11 @@ def _self_check_reminder() -> None:
     REMINDER_PATH = badge_path
     clip = CLIPS_DIR / "selfcheck_reminder.mp4"
     try:
-        _run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s={CANVAS_W}x{CANVAS_H}:d=6",
+        _run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s={CANVAS_W}x{CANVAS_H}:d=13",
               *ENCODE, str(clip)])
-        add_reminder_overlay(clip, 6.0)
+        add_reminder_overlay(clip, 13.0)
         px, py = CANVAS_W - REMINDER_MARGIN - 20, REMINDER_MARGIN + 20
-        for t, expect_visible in [(1.0, False), (REMINDER_DELAY + REMINDER_FADE + 0.5, True), (5.8, False)]:
+        for t, expect_visible in [(1.0, False), (REMINDER_DELAY + REMINDER_FADE + 0.5, True), (12.5, False)]:
             frame = CLIPS_DIR / f"selfcheck_reminder_{t}.png"
             _run(["ffmpeg", "-y", "-ss", str(t), "-i", str(clip), "-frames:v", "1", str(frame)])
             got = Image.open(frame).convert("RGB").getpixel((px, py))

@@ -186,10 +186,10 @@ class LicensedVisuals(unittest.TestCase):
         self.assertTrue(seen.add(Image.new("RGB", (1280, 720), (90, 90, 90))))
         self.assertFalse(seen.add(Image.new("RGB", (1280, 720), (92, 92, 92))))
         prompts = {f"sub{i}": ["a wide view of the harbour at dawn"] * 5 for i in range(8)}
-        scenes.validate_prompts({"segments": prompts})
+        scenes.validate_prompts({"segments": prompts}, list(prompts), 5)
         prompts["sub4"][0] = "the Prophet standing near the harbour"
         with self.assertRaisesRegex(ValueError, "sacred"):
-            scenes.validate_prompts({"segments": prompts})
+            scenes.validate_prompts({"segments": prompts}, list(prompts), 5)
 
     def test_real_detail_render(self):
         visuals.build(self.job, Commons())

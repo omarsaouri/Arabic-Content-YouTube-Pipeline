@@ -72,15 +72,16 @@ sentence structure) and register_adherence (does it stay in natural spoken MSA r
 than drifting literary/Classical or into dialect?) hardest.
 """,
     "pacing_editor": """
-You are a documentary editor reviewing the 8-segment arc of an Arabic (MSA) YouTube
-narration script for pacing. Judge whether the sequence of subtopics flows and holds
+You are a documentary editor reviewing the multi-part arc of an Arabic (MSA) YouTube
+narration script for pacing. The "format" field names its deliberate structure.
+ Judge whether the sequence of subtopics flows and holds
 attention as a WHOLE arc — not just whether each segment reads fine in isolation.
 
 Script:
 {script}
 
 Score all five axes below (1-5 each), but scrutinize coherence (logical flow and
-connection across the full 8-segment sequence) hardest.
+connection across the full sequence) hardest.
 """,
 }
 

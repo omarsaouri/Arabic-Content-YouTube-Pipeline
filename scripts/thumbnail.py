@@ -13,6 +13,7 @@ import tempfile
 
 from PIL import Image, ImageDraw, ImageOps
 
+import formats
 from build_grid import load_font
 from config import WORK
 from models import ask_json, make_images
@@ -62,12 +63,17 @@ def validate(value: object) -> list[dict]:
     return options
 
 
-def compose(picture: Image.Image, words: str) -> Image.Image:
-    """Dark left column with the words, the last line in yellow."""
+def compose(picture: Image.Image, words: str, side: str = "right",
+            accent: tuple[int, int, int] = (255, 208, 0)) -> Image.Image:
+    """Dark column opposite the subject, the last line in the format's colour."""
     image = ImageOps.fit(picture, SIZE, Image.LANCZOS)
     shade = Image.linear_gradient("L").rotate(-90).resize((TEXT_W + 240, SIZE[1]))
     # Rotated so the mask is opaque at the left edge and clear at the right.
-    image.paste((8, 8, 12), (0, 0), shade.point(lambda v: int(v * .92)))
+    shade = shade.point(lambda v: int(v * .92))
+    left = side == "right"
+    image.paste((8, 8, 12), (0 if left else SIZE[0] - shade.width, 0),
+                shade if left else ImageOps.mirror(shade))
+    centre = 50 + TEXT_W // 2 if left else SIZE[0] - 50 - TEXT_W // 2
     draw = ImageDraw.Draw(image)
     parts = words.split()
     lines = [" ".join(parts[:len(parts) // 2]), " ".join(parts[len(parts) // 2:])]
@@ -77,15 +83,16 @@ def compose(picture: Image.Image, words: str) -> Image.Image:
     font = load_font(size)
     for i, line in enumerate(lines):
         y = SIZE[1] // 2 + (i * 2 - 1) * int(size * .62)
-        draw.text((50 + TEXT_W // 2, y), line, font=font, anchor="mm", direction="rtl",
-                  fill=(255, 255, 255) if i == 0 else (255, 208, 0),
+        draw.text((centre, y), line, font=font, anchor="mm", direction="rtl",
+                  fill=(255, 255, 255) if i == 0 else accent,
                   stroke_width=8, stroke_fill=(0, 0, 0))
     return image
 
 
 def main() -> None:
     script = json.loads((WORK / "script.json").read_text(encoding="utf-8"))
-    request = PROMPT.format(n=OPTIONS, side="right", script=json.dumps(
+    fmt = formats.of(script)
+    request = PROMPT.format(n=OPTIONS, side=fmt.side, script=json.dumps(
         {"video_title": script["video_title"], "intro": script["intro"],
          "segments": [sub["narration"] for sub in script["subtopics"]]}, ensure_ascii=False))
     try:
@@ -104,7 +111,7 @@ def main() -> None:
                 continue
             picture.save(folder / f"scene{i}.png")  # lets the words be redone without a new image
             target = folder / f"option{i}.jpg"
-            compose(picture, options[i - 1]["words"]).save(target, quality=90)
+            compose(picture, options[i - 1]["words"], fmt.side, fmt.accent).save(target, quality=90)
             if target.stat().st_size > MAX_BYTES:
                 raise ValueError("Thumbnail exceeds the YouTube size limit")
             done.append(target)
@@ -128,6 +135,8 @@ def _self_check() -> None:
     image = compose(Image.new("RGB", (1664, 936), (120, 90, 60)), "سفينة لا تغرق أبدا")
     assert image.size == SIZE
     assert max(image.getpixel((5, 5))) < 40 and image.getpixel((1270, 5)) == (120, 90, 60)
+    mirrored = compose(Image.new("RGB", (1664, 936), (120, 90, 60)), "سفينة لا تغرق أبدا", "left")
+    assert mirrored.getpixel((5, 5)) == (120, 90, 60) and max(mirrored.getpixel((1270, 5))) < 40
     print("thumbnail self-check ok")
 
 

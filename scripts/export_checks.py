@@ -11,10 +11,11 @@ from pathlib import Path
 import re
 import subprocess
 
+from formats import story_keys
+
 ARABIC = re.compile(r"[ء-ي]")
 VIDEO_SIZE = (1920, 1080)
 FRAME_SIZE = 64 * 36
-STORY_KEYS = {f"sub{i}" for i in range(8)}
 
 
 def command(args: list[str]) -> subprocess.CompletedProcess:
@@ -69,8 +70,10 @@ def check_export(job: Path, info: dict) -> None:
     if not ARABIC.search((bundle / "description.txt").read_text(encoding="utf-8")):
         raise ValueError("Description language missing Arabic")
     timeline = json.loads((job / "timeline.json").read_text(encoding="utf-8"))
-    if (not isinstance(timeline, list) or {e["key"] for e in timeline} !=
-            STORY_KEYS | {"intro", "outro"}):
+    if not isinstance(timeline, list):
+        raise ValueError("Missing story timeline")
+    parts = story_keys(timeline)
+    if [e["key"] for e in timeline] != ["intro", *parts, "outro"]:
         raise ValueError("Missing story timeline")
     captions_match(job, timeline)
     probe = json.loads(command(["ffprobe", "-v", "error", "-count_frames",
@@ -104,7 +107,7 @@ def check_export(job: Path, info: dict) -> None:
         raise ValueError("Audio volume outside review range or unmeasurable")
     segments = json.loads((job / "visual_plan.json").read_text(encoding="utf-8"))["segments"]
     for entry in timeline:
-        if entry["key"] not in STORY_KEYS:
+        if entry["key"] not in parts:
             continue
         start, length = float(entry["start"]), float(entry["duration"])
         if length < 40:
