@@ -67,7 +67,9 @@ FORMATS = {
         "the claim being tested, in two to four words",
         "a famous subject surrounded by popular claims, some true and some false",
         "Myth or truth. Each of the four parts tests one popular claim: first make the strongest "
-        "case for it, then bring the evidence, then give the verdict. The verdicts must not all "
+        "case for it, then bring the evidence, then give the verdict. The verdict is the last "
+        "sentence of its part, because it is stamped on screen there; never tease the next claim "
+        "after it, whatever the general rules say about leading on. The verdicts must not all "
         "be the same. Put the most surprising verdict last.",
         "challenges something most people believe",
         "sum up what is true in one sentence, then ask which claim they had believed",
