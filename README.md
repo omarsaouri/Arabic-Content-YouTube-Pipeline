@@ -31,8 +31,11 @@ flowchart TB
     write --> make --> release
 ```
 
-Models are used only for ideas, scripts, judging and images. Everything else is ordinary Python and
+Models are used only for ideas, scripts, judging, the voice and images. Everything else is ordinary Python and
 ffmpeg. If a quality check fails, the run stops; it never publishes a weaker video instead.
+
+Three narrator voices take turns, one per video: **Cedar**, **Coral** and **Ballad** from OpenAI's
+`gpt-live-1.2`. They cost about $0.45 a video, counted against the monthly spending limit.
 
 Five story formats take turns: **mystery**, **one person's story**, **countdown**, **myth or truth**
 and **the object**.
@@ -75,7 +78,7 @@ secrets/           YouTube sign-in                                      (not in 
 | Run a night | `jobs.py` (lock and job folder), `stages.sh` (step order) |
 | Idea | `fetch_trending.py`, `generate_idea.py`, `topics.py`, `formats.py` |
 | Script | `generate_script.py`, `critique_script.py` |
-| Voice | `synthesize_audio.py` |
+| Voice | `synthesize_audio.py`, `openai_voice.py` |
 | Images | `build_visual_plan.py`, `scenes.py`, `visual_plan.py`, `thumbnail.py` |
 | Video | `build_grid.py`, `build_zoom_clips.py`, `build_captions.py`, `render_final.py` |
 | Check and upload | `studio.py`, `export_checks.py`, `review_gate.py`, `upload_youtube.py`, `update_state.py` |

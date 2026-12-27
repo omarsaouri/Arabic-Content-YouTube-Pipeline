@@ -15,13 +15,14 @@ class VoiceCacheTest(unittest.TestCase):
             source.write_bytes(b"audio bytes")
             words = [{"text": "مرحبا", "start": 0.0, "end": 0.5}]
             with patch.object(synthesize_audio, "CACHE_DIR", root / "cache"):
-                synthesize_audio.save_segment_cache("مرحبا", source, words)
-                self.assertEqual(synthesize_audio.cached_segment("مرحبا", output), words)
+                synthesize_audio.save_segment_cache("cedar", "مرحبا", source, words)
+                self.assertEqual(synthesize_audio.cached_segment("cedar", "مرحبا", output), words)
                 self.assertEqual(output.read_bytes(), source.read_bytes())
-                self.assertIsNone(synthesize_audio.cached_segment("different", root / "other.mp3"))
-                key = synthesize_audio.voice_cache_key("مرحبا")
+                self.assertIsNone(synthesize_audio.cached_segment("cedar", "different", root / "other.mp3"))
+                self.assertIsNone(synthesize_audio.cached_segment("coral", "مرحبا", root / "other.mp3"))
+                key = synthesize_audio.voice_cache_key("cedar", "مرحبا")
                 (root / "cache" / f"{key}.mp3").write_bytes(b"tampered")
-                self.assertIsNone(synthesize_audio.cached_segment("مرحبا", output))
+                self.assertIsNone(synthesize_audio.cached_segment("cedar", "مرحبا", output))
 
 
 if __name__ == "__main__":

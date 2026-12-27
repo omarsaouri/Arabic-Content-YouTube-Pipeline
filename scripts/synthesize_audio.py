@@ -1,48 +1,63 @@
-"""Stage 3 — edge-tts voiceover per segment, plus absolute word timestamps."""
+"""Stage 3 — GPT-Live voiceover per segment, plus absolute word timestamps.
+
+Each video has one voice, and the voices take turns.
+"""
 import asyncio
+from decimal import Decimal, ROUND_CEILING
 import hashlib
-import importlib.metadata
 import json
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import uuid
 
 import truststore
 
-# Trust the OS certificate store (TLS-intercepting corporate proxy). This has to run
-# *before* edge_tts is imported: edge-tts builds its SSL context from certifi at module
-# import time, so injecting afterwards leaves that context still pinned to certifi.
+# Trust the OS certificate store (TLS-intercepting corporate proxy). Must run before
+# aiohttp is imported, because aiohttp builds its SSL context at import time.
 truststore.inject_into_ssl()
 
-import edge_tts  # noqa: E402  (see truststore note above)
+import aiohttp  # noqa: E402  (see truststore note above)
 
-from config import WORK
+import openai_voice  # noqa: E402
+from accounts import Ledger, month_now  # noqa: E402
+from config import WORK  # noqa: E402
+from openai_metered import _read_key  # noqa: E402
+
 AUDIO_DIR = WORK / "audio"
 CACHE_DIR = pathlib.Path(".cache/pipeline/voice")
-
-VOICE = "ar-SA-HamedNeural"   # fluent MSA male voice
-# Alternative: "ar-SA-ZariyahNeural" (female MSA)
-RATE = "+0%"
-# edge-tts 7.x defaults to SentenceBoundary; the karaoke captions need per-word timing,
-# and without this the stream yields no WordBoundary events at all.
-BOUNDARY = "WordBoundary"
-TTS_ATTEMPTS = 3             # bounded — edge-tts wraps an unofficial endpoint
+ENV_FILE = pathlib.Path(__file__).resolve().parent.parent / ".env"
+TTS_ATTEMPTS = 3
 TTS_BACKOFF = 3              # seconds, multiplied by attempt number
+CENT = Decimal("0.01")
 
 
-def voice_cache_key(text: str) -> str:
-    """The voice and installed engine version are part of the exact input."""
-    inputs = {
-        "schema": 1, "text": text, "voice": VOICE, "rate": RATE,
-        "boundary": BOUNDARY, "edge_tts": importlib.metadata.version("edge-tts"),
-    }
+def choose_voice(job: pathlib.Path) -> str:
+    """The voice unused for longest. A job keeps its voice when it is run again."""
+    record = job / "voice.txt"
+    if record.is_file():
+        voice = record.read_text(encoding="utf-8").strip()
+        if voice not in openai_voice.VOICES:
+            raise ValueError("Unknown voice in voice.txt")
+        return voice
+    last = {path.read_text(encoding="utf-8").strip(): path.stat().st_mtime
+            for path in sorted(job.parent.glob("*/voice.txt"), key=lambda p: p.stat().st_mtime)}
+    voice = min(openai_voice.VOICES, key=lambda name: last.get(name, 0))
+    record.write_text(voice, encoding="utf-8")
+    return voice
+
+
+def voice_cache_key(voice: str, text: str) -> str:
+    """Everything that shapes the audio is part of the exact input."""
+    inputs = {"schema": 2, "text": text, "voice": voice, "model": openai_voice.MODEL,
+              "instructions": openai_voice.INSTRUCTIONS}
     return hashlib.sha256(json.dumps(inputs, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def cached_segment(text: str, out_path: pathlib.Path) -> list[dict] | None:
-    key = voice_cache_key(text)
+def cached_segment(voice: str, text: str, out_path: pathlib.Path) -> list[dict] | None:
+    key = voice_cache_key(voice, text)
     meta_path, audio_path = CACHE_DIR / f"{key}.json", CACHE_DIR / f"{key}.mp3"
     if not meta_path.is_file() or not audio_path.is_file():
         return None
@@ -69,9 +84,9 @@ def cached_segment(text: str, out_path: pathlib.Path) -> list[dict] | None:
     return words
 
 
-def save_segment_cache(text: str, audio_path: pathlib.Path, words: list[dict]) -> None:
+def save_segment_cache(voice: str, text: str, audio_path: pathlib.Path, words: list[dict]) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    key = voice_cache_key(text)
+    key = voice_cache_key(voice, text)
     payload = audio_path.read_bytes()
     meta = {"key": key, "audio_sha256": hashlib.sha256(payload).hexdigest(), "words": words}
     # The metadata is the completion marker. Interrupted writes remain cache misses.
@@ -104,34 +119,65 @@ def probe_duration(path: pathlib.Path) -> float:
     return float(out.stdout.strip())
 
 
-async def synth_segment(text: str, out_path: pathlib.Path) -> list[dict]:
-    """Synthesize one segment, returning segment-relative word timings."""
-    last_error: Exception | None = None
-    for attempt in range(1, TTS_ATTEMPTS + 1):
-        words: list[dict] = []
+def dollars(seconds: float) -> Decimal:
+    return Decimal(seconds) * openai_voice.USD_PER_MINUTE / 60
+
+
+def whole_cents(amount: Decimal) -> str:
+    return str(amount.quantize(CENT, rounding=ROUND_CEILING))
+
+
+async def paid_reading(session: aiohttp.ClientSession, voice: str, text: str, category: str) -> dict:
+    """One paid attempt, recorded in the spending ledger whatever happens to it."""
+    event_id, month, limit = uuid.uuid4().hex, month_now(), openai_voice.max_seconds(text)
+    seconds = None      # unknown until reported; the ledger then counts the full reservation
+    with Ledger() as ledger:
+        ledger.reserve(event_id, month, whole_cents(dollars(limit)))
         try:
-            communicate = edge_tts.Communicate(text, VOICE, rate=RATE, boundary=BOUNDARY)
-            with open(out_path, "wb") as f:
-                async for chunk in communicate.stream():
-                    if chunk["type"] == "audio":
-                        f.write(chunk["data"])
-                    elif chunk["type"] == "WordBoundary":
-                        words.append({
-                            "text": chunk["text"],
-                            "start": chunk["offset"] / 1e7,                      # seconds, segment-relative
-                            "end": (chunk["offset"] + chunk["duration"]) / 1e7,  # seconds, segment-relative
-                        })
-            if not words or out_path.stat().st_size == 0:
-                raise RuntimeError(f"edge-tts returned empty audio/timings for {out_path.name}")
+            async with asyncio.timeout(limit):
+                reading = await openai_voice.read_aloud(session, voice, text)
+            seconds = reading["seconds"]
+            return reading
+        finally:
+            cost = None if seconds is None else dollars(seconds)
+            ledger.settle(event_id, month, category, None if cost is None else whole_cents(cost),
+                          exact_usd=None if cost is None else str(cost))
+
+
+async def synth_segment(session: aiohttp.ClientSession, voice: str, text: str,
+                        out_path: pathlib.Path) -> list[dict]:
+    """Read one segment aloud, returning segment-relative word timings."""
+    for attempt in range(1, TTS_ATTEMPTS + 1):
+        try:
+            reading = await paid_reading(session, voice, text, "retry" if attempt > 1 else "production")
+            words = openai_voice.word_times(text, reading["fragments"], reading["pcm"])
+            pcm, words = openai_voice.trimmed(reading["pcm"], words)
+            await asyncio.to_thread(
+                subprocess.run,
+                ["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(openai_voice.RATE), "-ac", "1",
+                 "-i", "-", "-af", "loudnorm=I=-16:TP=-1.5", "-ar", str(openai_voice.RATE),
+                 "-b:a", "128k", str(out_path)], input=pcm, check=True)
             return words
-        except (edge_tts.exceptions.EdgeTTSException, OSError, RuntimeError) as exc:
-            last_error = exc
-            print(f"  edge-tts failed for {out_path.name} "
-                  f"(attempt {attempt}/{TTS_ATTEMPTS}): {type(exc).__name__}: {exc}", file=sys.stderr)
+        # receive_json raises TypeError when the server closes the socket.
+        except (openai_voice.VoiceError, aiohttp.ClientError, OSError, TimeoutError,
+                TypeError, ValueError, LookupError, ArithmeticError) as exc:
+            reason = str(exc) if isinstance(exc, openai_voice.VoiceError) else type(exc).__name__
+            print(f"  voice failed for {out_path.name} (attempt {attempt}/{TTS_ATTEMPTS}): {reason}",
+                  file=sys.stderr)
             if attempt < TTS_ATTEMPTS:
                 await asyncio.sleep(TTS_BACKOFF * attempt)
+    raise RuntimeError(f"voice failed for {out_path.name} after {TTS_ATTEMPTS} attempts")
 
-    raise RuntimeError(f"edge-tts failed for {out_path.name} after {TTS_ATTEMPTS} attempts") from last_error
+
+async def voiced(session: aiohttp.ClientSession, voice: str, text: str,
+                 out_path: pathlib.Path) -> list[dict]:
+    words = cached_segment(voice, text, out_path)
+    if words is not None:
+        print(f"  {out_path.stem}: voice cache hit")
+        return words
+    words = await synth_segment(session, voice, text, out_path)
+    save_segment_cache(voice, text, out_path, words)
+    return words
 
 
 def segments_from(script: dict) -> list[dict]:
@@ -165,21 +211,29 @@ async def main() -> None:
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     script = json.loads((WORK / "script.json").read_text(encoding="utf-8"))
 
+    voice = choose_voice(WORK)
+    print(f"Voice: {voice}")
+    key = _read_key(ENV_FILE)
+    if key is None:
+        raise RuntimeError("missing or invalid OPENAI_API_KEY in local .env")
+    segments = segments_from(script)
+    # Speech arrives in real time, so segments are read side by side. Each finished one is
+    # cached before any failure is raised, so a second run pays only for what is missing.
+    async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {key}"}) as session:
+        results = await asyncio.gather(
+            *(voiced(session, voice, seg["text"], AUDIO_DIR / f"{seg['key']}.mp3") for seg in segments),
+            return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+
     timeline: list[dict] = []
     cursor = 0.0            # cumulative seconds elapsed so far
     concat_list: list[str] = []
 
-    for seg in segments_from(script):
+    for seg, words in zip(segments, results):
         mp3_path = AUDIO_DIR / f"{seg['key']}.mp3"
-        words = cached_segment(seg["text"], mp3_path)
-        cache_hit = words is not None
-        if words is None:
-            words = await synth_segment(seg["text"], mp3_path)
-        else:
-            print(f"  {seg['key']}: voice cache hit")
         duration = probe_duration(mp3_path)
-        if not cache_hit:
-            save_segment_cache(seg["text"], mp3_path, words)
 
         timeline.append({
             "key": seg["key"],

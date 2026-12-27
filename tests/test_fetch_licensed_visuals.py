@@ -334,7 +334,7 @@ class LicensedVisuals(unittest.TestCase):
                          plan)
 
     def prompt_compliant_script(self):
-        narration = "هذا خبر قصير. لكن ما حدث بعده غيّر كل شيء بشكل جذري ومفاجئ للجميع. لماذا؟ " * 5
+        narration = "هذا خبر قصير. لكن ما حدث بعده غيّر كل شيء بشكل جذري ومفاجئ للجميع. لماذا؟ " * 6
         script = {"video_title": "عنوان", "description": "وصف", "intro": narration,
                 "outro": narration, "subtopics": [{"bubble_title": "خبر",
                   "image_prompt_en": "earthquake in Lisbon 1755",

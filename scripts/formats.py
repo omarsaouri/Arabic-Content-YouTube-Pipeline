@@ -30,7 +30,7 @@ class Format:
 
 FORMATS = {
     "mystery": Format(
-        6, (108, 122), 7, 11, "all", (214, 40, 40), "right",
+        6, (124, 139), 7, 11, "all", (214, 40, 40), "right",
         "a two or three word name for the clue in this part",
         "an unsolved disappearance, lost treasure, strange death or unexplained event with real, "
         "checkable clues",
@@ -42,7 +42,7 @@ FORMATS = {
         "leave the viewer with the one fact that no explanation covers, then ask which explanation "
         "they believe"),
     "person": Format(
-        5, (130, 148), 8, 12, "middle", (240, 240, 240), "left",
+        5, (148, 166), 8, 12, "middle", (240, 240, 240), "left",
         None,
         "one real person's extraordinary true story: a survivor, spy, explorer, prisoner or impostor",
         "One person's story told in five long scenes. The intro drops into the most dangerous "
@@ -52,7 +52,7 @@ FORMATS = {
         "is about the person and what happened to them, like the first line of a story",
         "end quietly on what remains of this person today. Do not ask for comments"),
     "countdown": Format(
-        7, (92, 105), 6, 10, "last", (255, 176, 0), "right",
+        7, (106, 119), 6, 10, "last", (255, 176, 0), "right",
         "the time mark of this part, such as 'قبل الكارثة بيوم' or 'الساعة الثالثة فجرا'",
         "a disaster, battle, assassination or collapse whose final days or hours are documented",
         "A countdown. The intro shows the disaster already happening. Part 1 jumps back, and every "
@@ -63,7 +63,7 @@ FORMATS = {
         "name the single decision that could have prevented it, then ask what the viewer would "
         "have done"),
     "myth": Format(
-        4, (162, 185), 10, 15, "all", (0, 170, 140), "left",
+        4, (185, 208), 10, 15, "all", (0, 170, 140), "left",
         "the claim being tested, in two to four words",
         "a famous subject surrounded by popular claims, some true and some false",
         "Myth or truth. Each of the four parts tests one popular claim: first make the strongest "
@@ -75,7 +75,7 @@ FORMATS = {
         "sum up what is true in one sentence, then ask which claim they had believed",
         verdicts=True),
     "object": Format(
-        8, (80, 92), 5, 8, "all", (201, 162, 75), "right",
+        8, (93, 104), 5, 8, "all", (201, 162, 75), "right",
         "the year or place of this stop",
         "one famous object, building, jewel, manuscript or monument that passed through many hands",
         "The life of one object. Follow it from hand to hand and place to place across time. Each "
