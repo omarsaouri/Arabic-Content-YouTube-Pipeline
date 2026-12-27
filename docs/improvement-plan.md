@@ -1,5 +1,9 @@
 # Improvement plan: idea generation → publishing
 
+> [!NOTE]
+> Design background, kept because code comments cite its sections. It is not a to-do list. The
+> two notes it builds on, `hardening-story-generation.md` and `research-papers.md`, are in git history.
+
 This synthesizes `docs/hardening-story-generation.md`, `docs/research-papers.md`, and a
 direct read of every paper both docs cite (primary sources fetched and read, not just
 taken on the docs' summaries — a few claims below correct or sharpen what those docs

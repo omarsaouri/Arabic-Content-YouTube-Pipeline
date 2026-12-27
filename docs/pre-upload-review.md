@@ -1,4 +1,8 @@
-# Independent review before a private insert (OMA-13)
+# Independent signed review before an upload
+
+> [!NOTE]
+> Since 25 December 2026, private uploads need only the measured checks in `export_checks.py`.
+> This signed review applies to any other visibility. Text below that says otherwise is older.
 
 This gate applies to every **new** `videos.insert`, including `--resume`. `SKIP_UPLOAD=1`
 still exports `jobs/<id>/studio` without requesting review. The upload command first
