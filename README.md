@@ -1,4 +1,4 @@
-# أرض الحكايات · Arabic Content Pipeline
+# Arabic Content Pipeline · أرض الحكايات
 
 Makes one Arabic history video every night, from story idea to private YouTube upload, on a Mac.
 
@@ -15,16 +15,20 @@ Makes one Arabic history video every night, from story idea to private YouTube u
 ## How a night works
 
 ```mermaid
-flowchart LR
-    idea["💡 Idea<br/>suggest and score"] --> script["✍️ Script<br/>write"]
-    script --> judge["⚖️ Judge<br/>3 critics, 2 rounds"]
-    judge --> voice["🎙️ Voice<br/>edge-tts"]
-    voice --> images["🎨 Images<br/>about 40 scenes"]
-    images --> video["🎬 Video<br/>clips, captions, render"]
-    video --> check["📏 Checks<br/>measured by code"]
-    check --> upload["🔒 Private upload"]
-    upload --> owner["👀 Owner approves"]
-    owner --> public["🌍 Public"]
+flowchart TB
+    subgraph write["1. Write"]
+        direction LR
+        idea["💡 Idea<br/>suggest and score"] --> script["✍️ Script"] --> judge["⚖️ Judge<br/>3 critics, 2 rounds"]
+    end
+    subgraph make["2. Make"]
+        direction LR
+        voice["🎙️ Voice"] --> images["🎨 Images<br/>about 40 scenes"] --> video["🎬 Video<br/>and captions"]
+    end
+    subgraph release["3. Release"]
+        direction LR
+        check["📏 Checks<br/>measured by code"] --> upload["🔒 Private upload"] --> owner["👀 Owner approves"] --> public["🌍 Public"]
+    end
+    write --> make --> release
 ```
 
 Models are used only for ideas, scripts, judging and images. Everything else is ordinary Python and
