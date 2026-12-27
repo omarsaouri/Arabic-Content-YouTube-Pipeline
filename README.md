@@ -35,7 +35,7 @@ Models are used only for ideas, scripts, judging, the voice and images. Everythi
 ffmpeg. If a quality check fails, the run stops; it never publishes a weaker video instead.
 
 Three narrator voices take turns, one per video: **Cedar**, **Coral** and **Ballad** from OpenAI's
-`gpt-live-1.2`. They cost about $0.45 a video, counted against the monthly spending limit.
+`gpt-live-1.2`. They cost about $0.50 a video, counted against the monthly spending limit.
 
 Five story formats take turns: **mystery**, **one person's story**, **countdown**, **myth or truth**
 and **the object**.
