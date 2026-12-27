@@ -10,7 +10,7 @@ Makes one Arabic history video every night, from story idea to private YouTube u
 | **Makes** | One 7 to 9 minute video in Modern Standard Arabic, with captions and a thumbnail |
 | **Uploads** | Private only. The owner approves each video before it goes public |
 | **Publishes** | Approved videos, Tuesday and Friday at 18:00 |
-| **Run by** | launchd today, moving to [Hustle Hub](https://github.com/omarsaouri/hustle-hub) |
+| **Run by** | launchd today, moving to Hustle Hub, my private job runner |
 
 ## How a night works
 
