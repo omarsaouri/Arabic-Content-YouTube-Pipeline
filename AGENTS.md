@@ -31,8 +31,8 @@ Record a fixed problem and its doctor check in the playbook.
 
 ## Production gates
 
-- `Plan.md` defines the pipeline architecture and stage order. Search it for
-  the relevant section rather than loading the whole document by default.
+- `scripts/stages.sh` defines the stage order. All model calls go through
+  `scripts/models.py`; shared settings live in `scripts/config.py`.
 - Verify each stage before wiring the next. Keep idea generation's candidate,
   critic and hard-floor checks. A failed quality gate stops the run.
 - Fail loudly on model, image, voice, render and upload errors. Bound retries.
@@ -61,9 +61,9 @@ the error needs full output. Keep telemetry and global installs off.
 
 ## Where details live
 
-- `Plan.md`: architecture and stage design.
-- `docs/project-agent-reference.md`: detailed historical build and review
-  guidance; active mission and this file supersede conflicting old policy.
+- `README.md`: overview, commands and the map of `scripts/`.
 - `docs/repair-playbook.md`: repair symptoms and exact fixes. Search first.
-- `docs/pre-upload-review.md`: private media review and upload checks.
-- `docs/oma-*.md`: historical notes; this file wins on any conflict.
+- `docs/pre-upload-review.md`: signed review for uploads that are not private.
+- `docs/visual-plan.md`: format of a visual plan supplied by hand.
+- `docs/improvement-plan.md`: research behind the idea, script and caption rules.
+- Older build notes were removed on 27 December 2026; they are in git history.

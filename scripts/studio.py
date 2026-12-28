@@ -53,6 +53,7 @@ def metadata(job: Path) -> dict:
     credits = sorted({f"{shot['source']['credit']} ({shot['source']['license']}): {shot['source']['url']}"
                       for shot in validated["shots"] if not shot["source"].get("generated")})
     description = script["description"]
+    description += "\n\nصوت الراوي في هذا الفيديو مولّد بالذكاء الاصطناعي."
     if any(shot["source"].get("generated") for shot in validated["shots"]):
         description += "\n\nالمشاهد المرسومة في هذا الفيديو مولّدة بالذكاء الاصطناعي وليست صورًا تاريخية حقيقية."
     if credits:

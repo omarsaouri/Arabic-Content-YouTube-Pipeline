@@ -12,15 +12,15 @@ import visual_query
 
 from config import WORK
 TITLE_MAX_CHARS = 70
-# The current voice speaks about 1.58 words per second (measured 2026-12-26), so this is
-# roughly 7:15 to 8:50. The owner's target is 7 to 9 minutes.
-MIN_WORDS, MAX_WORDS = 690, 835
-MIN_SEGMENT_WORDS = 66  # the visual plan needs 40 seconds per segment
+# The three voices speak 1.7 to 1.8 words per second (measured 2026-12-27), so this is
+# roughly 7:25 to 8:55. The owner's target is 7 to 9 minutes.
+MIN_WORDS, MAX_WORDS = 800, 900
+MIN_SEGMENT_WORDS = 76  # the visual plan needs 40 seconds per segment
 
 
 def shortest_part(fmt: formats.Format) -> int:
     """Each picture change needs about 5 seconds, so longer formats need longer parts."""
-    return max(MIN_SEGMENT_WORDS, fmt.moments * 8)
+    return max(MIN_SEGMENT_WORDS, fmt.moments * 9)
 
 # §3(a) burstiness proxy: stddev of per-sentence word counts within a segment.
 # Conservative/low on purpose — this heuristic is tuned empirically from real output,
@@ -312,7 +312,7 @@ def _self_check() -> None:
     except ValueError:
         pass
 
-    for size, fits in ((60, False), (80, True), (120, False)):
+    for size, fits in ((80, False), (97, True), (120, False)):
         sized = {"intro": "ك " * 35, "outro": "ك " * 25,
                  "subtopics": [{"narration": "ك " * size}] * 8}
         try:

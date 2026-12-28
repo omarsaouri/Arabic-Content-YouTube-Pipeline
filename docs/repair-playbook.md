@@ -303,3 +303,14 @@ marked as examples.
 before 2026-12-26 while the unit tests passed on a fake that was one. Use
 `contextlib.closing`. Check: `python scripts/openai_metered.py` in the main checkout
 must print PASS (a free model lookup).
+
+## Voice stage fails after three attempts (27 Dec 2026)
+
+- Symptom: the run stops at `synthesize_audio.py` with `voice failed for <part>`.
+- The log line before it says why. `speech differs from the script`: GPT-Live added,
+  skipped or changed words. This happened in 2 of 32 test segments and passed on retry.
+  `silent audio` and `implausible pace` are bad recordings. `session refused` or
+  `WSServerHandshakeError` points to the key, its access or its balance.
+- `SpendingUnavailable` means the monthly limit was reached.
+- Remedy: run the job again. Finished parts are cached and are not paid for twice.
+- Check: `python -m unittest tests.test_openai_voice`, then listen to `voiceover.mp3`.

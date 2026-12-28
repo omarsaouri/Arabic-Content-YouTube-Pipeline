@@ -48,8 +48,7 @@ from PIL import features
 assert sys.version_info[:3] == (3, 12, 16), f"FAIL: Python {sys.version.split()[0]}; run scripts/setup.sh"
 print(f"PASS: Python {sys.version.split()[0]}")
 mapping = {"Pillow": "PIL", "google-api-python-client": "googleapiclient",
-           "google-auth": "google.auth", "google-auth-oauthlib": "google_auth_oauthlib",
-           "edge-tts": "edge_tts"}
+           "google-auth": "google.auth", "google-auth-oauthlib": "google_auth_oauthlib"}
 for raw in Path(sys.argv[1]).read_text().splitlines():
     if not raw or raw.startswith("#"):
         continue
