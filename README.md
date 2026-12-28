@@ -10,7 +10,7 @@ Makes one Arabic history video every night, from story idea to private YouTube u
 | **Makes** | One 7 to 9 minute video in Modern Standard Arabic, with captions and a thumbnail |
 | **Uploads** | Private only. The owner approves each video before it goes public |
 | **Publishes** | Approved videos, Tuesday and Friday at 18:00 |
-| **Run by** | launchd today, moving to Hustle Hub, my private job runner |
+| **Run by** | Hustle Hub, my private job runner, stage by stage |
 
 ## How a night works
 
@@ -75,7 +75,7 @@ secrets/           YouTube sign-in                                      (not in 
 
 | Step | Files in `scripts/` |
 |---|---|
-| Run a night | `jobs.py` (lock and job folder), `stages.sh` (step order) |
+| Run a night | `jobs.py` (lock and job folder), `stages.sh` (step order), `sleep_guard.py` |
 | Idea | `fetch_trending.py`, `generate_idea.py`, `topics.py`, `formats.py` |
 | Script | `generate_script.py`, `critique_script.py` |
 | Voice | `synthesize_audio.py`, `openai_voice.py` |

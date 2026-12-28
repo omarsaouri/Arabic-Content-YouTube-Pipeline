@@ -1,7 +1,10 @@
 """The thin link to the hub, against a stand-in hub command."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -39,6 +42,17 @@ class HubLink(unittest.TestCase):
     def call(self, function, *args, **kwargs):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             return function(*args, **kwargs)
+
+    def test_voice_spending_uses_the_hub_ledger(self) -> None:
+        code = "import synthesize_audio as s; l = s.Ledger(); print(l.path); l.close()"
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HUB", "PIPELINE_"))}
+        env.update(PYTHONPATH=str(Path("scripts").resolve()))
+        for extra, expected in (({}, "state/model_usage.sqlite"),
+                                ({"HUB": "x", "HUB_STATE": str(self.root), "HUB_PROJECT": "arabic"},
+                                 f"{self.root}/spending/arabic.sqlite")):
+            out = subprocess.run([sys.executable, "-c", code], cwd=self.root, env={**env, **extra},
+                                 capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), expected, out.stderr)
 
     def test_answer_writer_and_judge(self) -> None:
         self.say('{"provider": "openai-api", "model": "m", "payload": {"ok": "نعم"}}')

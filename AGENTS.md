@@ -46,7 +46,8 @@ Record a fixed problem and its doctor check in the playbook.
   visibility needs the signed review and the owner's approval.
 - The hub (`~/Coding/hustle-hub`, `projects/arabic`) runs each night as stages:
   `run_pipeline.sh --until STAGE` continues `jobs/hub-<date>`. When `HUB` is set, its
-  `ask` and `images` make every model call and exit code 75 means "wait, run again".
+  `ask` and `images` make every model call except the voice, which calls OpenAI itself but
+  counts in the hub's spending ledger. Exit code 75 means "wait, run again".
 - Preserve the locked job's scoped Mac sleep protection. Runner agents never
   change machine power settings. No live upload belongs in the runner.
 

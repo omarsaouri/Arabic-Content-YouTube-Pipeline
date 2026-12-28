@@ -7,12 +7,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
+import os
 from pathlib import Path
 import sqlite3
 import sys
 from zoneinfo import ZoneInfo
 
-LEDGER = Path("state/model_usage.sqlite")
+# In a hub stage, paid calls made here (the voice) count against the hub's budget for this project.
+LEDGER = (Path(os.environ["HUB_STATE"]) / "spending" / f"{os.environ['HUB_PROJECT']}.sqlite"
+          if os.environ.get("HUB") else Path("state/model_usage.sqlite"))
 LIMIT_CENTS = 15000
 WARN_CENTS = 10500
 CATEGORIES = ("setup", "production", "retry", "other")
