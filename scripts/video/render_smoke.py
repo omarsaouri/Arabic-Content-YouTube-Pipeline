@@ -15,7 +15,7 @@ from PIL import Image
 from build_captions import ASS_HEADER
 from render_final import ass_filter
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT / ".toolchain-bootstrap" / "smoke"
 
 

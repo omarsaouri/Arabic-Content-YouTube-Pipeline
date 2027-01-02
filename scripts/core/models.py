@@ -27,7 +27,7 @@ HUB = os.environ.get("HUB")
 HUB_WAIT = 75
 _METERED_ADAPTER = None
 _LEDGER_PATH = LEDGER
-_DOTENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+_DOTENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 
 
 class ModelError(RuntimeError):

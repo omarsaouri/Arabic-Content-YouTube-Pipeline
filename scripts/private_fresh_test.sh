@@ -25,7 +25,7 @@ for cli in claude codex; do
     }
 done
 # Persist identity before launch. If interrupted, the next invocation reuses it.
-job="$("$PYTHON" scripts/private_trial_state.py)"
+job="$("$PYTHON" scripts/core/private_trial_state.py)"
 receipt="$(mktemp state/private-test.XXXXXXXX)"
 trap 'rm -f "$receipt"' EXIT
 if [ ! -d "jobs/$job/studio" ]; then
@@ -43,7 +43,6 @@ fi
 "$PYTHON" - "$job" <<'PY'
 import json
 import sys
-sys.path.insert(0, 'scripts')
 from jobs import checked_job
 from studio import verify
 from export_checks import check_export

@@ -13,8 +13,7 @@ in each new worktree, and before production, run:
 ```sh
 ./scripts/setup.sh
 ./scripts/doctor.sh --offline
-PATH="$PWD/.toolchain/bin:$PATH" PYTHONPATH="$PWD/scripts" \
-  .toolchain/bin/python -m unittest discover -s tests -v
+scripts/py -m unittest discover -s tests -v
 SKIP_UPLOAD=1 PRIVACY_STATUS=private ./run_pipeline.sh --prepare-only
 ```
 
@@ -32,14 +31,17 @@ Record a fixed problem and its doctor check in the playbook.
 ## Production gates
 
 - `scripts/stages.sh` defines the stage order. All model calls go through
-  `scripts/models.py`; shared settings live in `scripts/config.py`.
+  `scripts/core/models.py`; shared settings live in `scripts/core/config.py`.
 - Verify each stage before wiring the next. Keep idea generation's candidate,
   critic and hard-floor checks. A failed quality gate stops the run.
 - Fail loudly on model, image, voice, render and upload errors. Bound retries.
   Use project-local Python and raw ffmpeg. Keep scripts safe to rerun.
-- Never commit secrets. Check `git status` before commits. No public upload
-  until the owner writes exactly "approved for launch"; never alter historical
-  uploads without separate authorization.
+- Scripts import each other by plain name, so file names are unique across the
+  folders. Run one by hand with `scripts/py scripts/FOLDER/NAME.py`.
+- Never commit secrets. Check `git status` before commits. Every upload is private.
+  Only `release/publish.py` makes a video public: the owner made this automatic on
+  2 January 2027 (best-judged video, Tuesday and Friday). Never alter other
+  historical uploads without separate authorization.
 - Work on a branch in a worktree under `.worktrees/`. Merge to master only after
   the tests and doctor pass, and never from 01:30 until the nightly run ends.
 - Private uploads need the measured checks in `export_checks.py`. Any other

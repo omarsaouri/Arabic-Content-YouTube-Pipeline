@@ -26,7 +26,7 @@ if args[:1] == ['--fresh-job']:
     if os.environ.get('MOCK_BEFORE_JOB') == '1':
         sys.exit(17)
     path = root / 'jobs' / job
-    sys.path.insert(0, str(root / 'scripts'))
+    sys.path.insert(0, str(root / 'scripts/core'))
     from jobs import acquire, recover_private_job
     lock = acquire()
     if not recover_private_job(path):
@@ -63,11 +63,11 @@ class PrivateFreshLauncher(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(dir='.')
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        for dirname in ('scripts', '.git', '.toolchain/bin', 'state',
+        for dirname in ('scripts/core', 'scripts/release', '.git', '.toolchain/bin', 'state',
                         '.local/bin', '.nvm/versions/node/v20.19.3/bin'):
             (self.root / dirname).mkdir(parents=True, exist_ok=True)
-        for name in ('private_fresh_test.sh', 'private_trial_state.py',
-                     'toolchain.sh', 'command_path.sh', 'jobs.py', 'prepared_inputs.py'):
+        for name in ('private_fresh_test.sh', 'core/private_trial_state.py',
+                     'toolchain.sh', 'command_path.sh', 'core/jobs.py', 'core/prepared_inputs.py'):
             shutil.copy(Path('scripts') / name, self.root / 'scripts' / name)
         (self.root / '.toolchain/bin/python').symlink_to(sys.executable)
         (self.root / '.toolchain/bin/git').write_text('#!/bin/sh\ncase "$1" in branch) echo master;; diff) exit 0;; *) exit 2;; esac\n')
@@ -79,8 +79,8 @@ class PrivateFreshLauncher(unittest.TestCase):
         launcher = self.root / 'run_pipeline.sh'
         launcher.write_text(MOCK_PIPELINE)
         launcher.chmod(0o700)
-        (self.root / 'scripts/studio.py').write_text('''import json\ndef verify(bundle, info):\n    if json.loads((bundle / 'manifest.json').read_text()) != info: raise ValueError('changed')\n''')
-        (self.root / 'scripts/export_checks.py').write_text('''from pathlib import Path\nimport os\ndef check_export(job, info):\n    if os.getenv('MOCK_FAIL_CHECK') == '1': raise ValueError('media check failed')\n    count = Path('check-count')\n    count.write_text(str(int(count.read_text()) + 1 if count.exists() else 1))\n''')
+        (self.root / 'scripts/release/studio.py').write_text('''import json\ndef verify(bundle, info):\n    if json.loads((bundle / 'manifest.json').read_text()) != info: raise ValueError('changed')\n''')
+        (self.root / 'scripts/release/export_checks.py').write_text('''from pathlib import Path\nimport os\ndef check_export(job, info):\n    if os.getenv('MOCK_FAIL_CHECK') == '1': raise ValueError('media check failed')\n    count = Path('check-count')\n    count.write_text(str(int(count.read_text()) + 1 if count.exists() else 1))\n''')
 
     def run_trial(self, **extra):
         env = {**os.environ, 'PATH': '/opt/homebrew/bin:/usr/bin:/bin',

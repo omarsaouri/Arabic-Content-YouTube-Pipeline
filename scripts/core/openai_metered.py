@@ -166,4 +166,4 @@ def check_model_access(env_file: Path) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(check_model_access(Path(__file__).resolve().parents[1] / ".env"))
+    raise SystemExit(check_model_access(Path(__file__).resolve().parents[2] / ".env"))

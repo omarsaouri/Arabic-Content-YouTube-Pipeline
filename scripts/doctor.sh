@@ -68,9 +68,7 @@ print("PASS: Pillow libraqm Arabic shaping")
 PY
 fi
 if [ -x "$TOOLCHAIN/bin/python" ]; then
-    "$TOOLCHAIN/bin/python" - "$PROJECT_DIR/scripts" <<'PY' || FAILURES=$((FAILURES + 1))
-import sys
-sys.path.insert(0, sys.argv[1])
+    "$TOOLCHAIN/bin/python" - <<'PY' || FAILURES=$((FAILURES + 1))
 from visual_query import validate
 from fetch_licensed_visuals import candidate
 good = {"subject_en": "earthquake", "place_en": "Lisbon", "event_year": 1755}
@@ -137,23 +135,23 @@ if [ -x "$TOOLCHAIN/bin/ffprobe" ]; then
     case "$probe_version" in *"ffprobe version 7.1.1"*) pass "$probe_version";; *) fail "ffprobe 7.1.1 required ($probe_version); run scripts/setup.sh";; esac
 fi
 if [ -x "$TOOLCHAIN/bin/python" ]; then
-    if (cd "$PROJECT_DIR" && PYTHONPATH="$PROJECT_DIR/scripts" "$TOOLCHAIN/bin/python" \
+    if (cd "$PROJECT_DIR" && "$TOOLCHAIN/bin/python" \
             -m unittest tests.test_jobs.Jobs.test_private_recovery_protects_receipts); then
         pass "private trial recovery protects upload and export receipts"
     else
-        fail "private trial receipt guard failed; inspect scripts/jobs.py and state/uploads.json handling"
+        fail "private trial receipt guard failed; inspect scripts/core/jobs.py and state/uploads.json handling"
     fi
-    if (cd "$PROJECT_DIR" && PYTHONPATH="$PROJECT_DIR/scripts" "$TOOLCHAIN/bin/python" \
+    if (cd "$PROJECT_DIR" && "$TOOLCHAIN/bin/python" \
             -m unittest tests.test_fetch_licensed_visuals.LicensedVisuals.test_script_retry_reports_exact_error_and_reuses_it_in_next_prompt); then
         pass "script validation diagnostics reach the next attempt"
     else
-        fail "script validation retry regression; inspect scripts/generate_script.py"
+        fail "script validation retry regression; inspect scripts/write/generate_script.py"
     fi
-    if (cd "$PROJECT_DIR" && PYTHONPATH="$PROJECT_DIR/scripts" "$TOOLCHAIN/bin/python" \
+    if (cd "$PROJECT_DIR" && "$TOOLCHAIN/bin/python" \
             -m unittest tests.test_openai_metered); then
         pass "metered text routing, credential isolation and spend guard verified offline"
     else
-        fail "metered fallback regression; inspect scripts/models.py, scripts/openai_metered.py and scripts/accounts.py"
+        fail "metered fallback regression; inspect models.py, openai_metered.py and accounts.py in scripts/core"
     fi
 fi
 if [ "${1:-}" != --offline ]; then
@@ -163,7 +161,7 @@ if [ "${1:-}" != --offline ]; then
         fail "package network unavailable; check runner network before online job"
     fi
     if [ -x "$TOOLCHAIN/bin/python" ]; then
-        "$TOOLCHAIN/bin/python" "$PROJECT_DIR/scripts/openai_metered.py" || FAILURES=$((FAILURES + 1))
+        "$TOOLCHAIN/bin/python" "$PROJECT_DIR/scripts/core/openai_metered.py" || FAILURES=$((FAILURES + 1))
     fi
 fi
 if [ "$FAILURES" -ne 0 ]; then

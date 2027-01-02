@@ -28,7 +28,7 @@ from openai_metered import _read_key  # noqa: E402
 
 AUDIO_DIR = WORK / "audio"
 CACHE_DIR = pathlib.Path(".cache/pipeline/voice")
-ENV_FILE = pathlib.Path(__file__).resolve().parent.parent / ".env"
+ENV_FILE = pathlib.Path(__file__).resolve().parents[2] / ".env"
 TTS_ATTEMPTS = 3
 TTS_BACKOFF = 3              # seconds, multiplied by attempt number
 CENT = Decimal("0.01")

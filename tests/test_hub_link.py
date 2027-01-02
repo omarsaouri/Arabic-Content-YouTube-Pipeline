@@ -46,7 +46,7 @@ class HubLink(unittest.TestCase):
     def test_voice_spending_uses_the_hub_ledger(self) -> None:
         code = "import synthesize_audio as s; l = s.Ledger(); print(l.path); l.close()"
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HUB", "PIPELINE_"))}
-        env.update(PYTHONPATH=str(Path("scripts").resolve()))
+        env.update(PYTHONPATH=os.environ["PYTHONPATH"])
         for extra, expected in (({}, "state/model_usage.sqlite"),
                                 ({"HUB": "x", "HUB_STATE": str(self.root), "HUB_PROJECT": "arabic"},
                                  f"{self.root}/spending/arabic.sqlite")):

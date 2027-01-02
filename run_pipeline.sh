@@ -37,4 +37,4 @@ PYTHON="$TOOLCHAIN/bin/python"
 }
 
 mkdir -p logs state
-exec "$PYTHON" scripts/jobs.py "$@" 9>&2 2>>"logs/$(date +%F).log"
+exec "$PYTHON" scripts/core/jobs.py "$@" 9>&2 2>>"logs/$(date +%F).log"

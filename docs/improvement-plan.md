@@ -163,7 +163,7 @@ Map this onto the script-stage critic almost directly:
 
 ### Why a fresh process is already a "new agent" — and where that stops helping
 
-`ask_claude_json` (`scripts/generate_idea.py:34`) spawns a fresh `claude -p` subprocess
+`ask_claude_json` (`scripts/write/generate_idea.py:34`) spawns a fresh `claude -p` subprocess
 per call, run from `tempfile.gettempdir()`, with no session state carried over from any
 previous call. So the moment the script-stage critic is built as a separate
 `ask_claude_json` call — as opposed to asking the writer to critique its own output in

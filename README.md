@@ -8,8 +8,8 @@ Makes one Arabic history video every night, from story idea to private YouTube u
 |---|---|
 | **Runs** | Every night at 02:00 (Casablanca) |
 | **Makes** | One 7 to 9 minute video in Modern Standard Arabic, with captions and a thumbnail |
-| **Uploads** | Private only. The owner approves each video before it goes public |
-| **Publishes** | Approved videos, Tuesday and Friday at 18:00 |
+| **Uploads** | Private first |
+| **Publishes** | The best-judged private video, Tuesday and Friday at 18:00, by itself |
 | **Run by** | Hustle Hub, my private job runner, stage by stage |
 
 ## How a night works
@@ -26,7 +26,7 @@ flowchart TB
     end
     subgraph release["3. Release"]
         direction LR
-        check["📏 Checks<br/>measured by code"] --> upload["🔒 Private upload"] --> owner["👀 Owner approves"] --> public["🌍 Public"]
+        check["📏 Checks<br/>measured by code"] --> upload["🔒 Private upload"] --> owner["🏆 Best score wins"] --> public["🌍 Public"]
     end
     write --> make --> release
 ```
@@ -49,8 +49,10 @@ and **the object**.
 | Make a video without uploading | `SKIP_UPLOAD=1 ./run_pipeline.sh` |
 | Make a video and upload it privately | `SKIP_UPLOAD=0 PRIVACY_STATUS=private ./run_pipeline.sh` |
 | Finish an exported job | `./run_pipeline.sh --resume JOB` |
-| Allow publishing (once) | `.toolchain/bin/python scripts/setup_youtube_oauth.py --analytics` |
-| Schedule an approved video | `.toolchain/bin/python scripts/publish.py VIDEO_ID --owner-approved` |
+| Allow publishing (once) | `scripts/py scripts/release/setup_youtube_oauth.py --analytics` |
+| Fill the next publishing slot now | `scripts/py scripts/release/publish.py --auto` |
+| Choose a video yourself | `scripts/py scripts/release/publish.py VIDEO_ID --owner-approved` |
+| Stop a scheduled video | Make it private in YouTube Studio; it is not picked again |
 
 First time: copy `.env.example` to `.env`, then sign in to the `claude` and `codex` command-line tools.
 
@@ -58,7 +60,7 @@ First time: copy `.env.example` to `.env`, then sign in to the `claude` and `cod
 
 ```text
 run_pipeline.sh    starts a night
-scripts/           one file per step (map below)
+scripts/           one folder per step (map below)
 tests/             unit tests
 docs/              repair playbook, upload review, visual plan format, design notes
 branding/          channel avatar, banner and texts
@@ -73,18 +75,15 @@ secrets/           YouTube sign-in                                      (not in 
 <details>
 <summary><b>Which script does what</b></summary>
 
-| Step | Files in `scripts/` |
+| Folder in `scripts/` | Files |
 |---|---|
-| Run a night | `jobs.py` (lock and job folder), `stages.sh` (step order), `sleep_guard.py` |
-| Idea | `fetch_trending.py`, `generate_idea.py`, `topics.py`, `formats.py` |
-| Script | `generate_script.py`, `critique_script.py` |
-| Voice | `synthesize_audio.py`, `openai_voice.py` |
-| Images | `build_visual_plan.py`, `scenes.py`, `visual_plan.py`, `thumbnail.py` |
-| Video | `build_grid.py`, `build_zoom_clips.py`, `build_captions.py`, `render_final.py` |
-| Check and upload | `studio.py`, `export_checks.py`, `review_gate.py`, `upload_youtube.py`, `update_state.py` |
-| Publish | `publish.py`, `setup_youtube_oauth.py` |
-| Models and spending | `models.py`, `accounts.py`, `openai_metered.py` |
-| Settings and tools | `config.py`, `setup.sh`, `doctor.sh`, `toolchain.sh` |
+| (top) | `stages.sh` (step order), `setup.sh`, `doctor.sh`, `toolchain.sh`, `command_path.sh`, `py` (runs any script by hand), `private_fresh_test.sh` |
+| `core/` | `jobs.py` (lock and job folder), `config.py`, `models.py`, `accounts.py`, `openai_metered.py`, `prepared_inputs.py`, `sleep_guard.py`, `private_trial_state.py` |
+| `write/` | `fetch_trending.py`, `generate_idea.py`, `topics.py`, `formats.py`, `generate_script.py`, `critique_script.py`, `visual_query.py` |
+| `voice/` | `synthesize_audio.py`, `openai_voice.py` |
+| `images/` | `build_visual_plan.py`, `scenes.py`, `visual_plan.py`, `thumbnail.py`, `fetch_images.py`, `fetch_licensed_visuals.py`, `generate_channel_branding.py` |
+| `video/` | `build_grid.py`, `build_zoom_clips.py`, `build_captions.py`, `render_final.py`, `render_smoke.py` |
+| `release/` | `studio.py`, `export_checks.py`, `review_gate.py`, `upload_youtube.py`, `update_state.py`, `publish.py`, `setup_youtube_oauth.py` |
 
 </details>
 

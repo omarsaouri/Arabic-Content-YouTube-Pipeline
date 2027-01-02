@@ -142,7 +142,7 @@ marked as examples.
 - Cause: system `shasum` depends on a Perl library outside runner access.
 - Fix: calculate SHA-256 with the pinned project Python `hashlib`, as the
   synthetic verifier already does. No sandbox or system change is needed.
-- Check: `scripts/render_smoke.py --verify` rehashes the real video and checks
+- Check: `scripts/video/render_smoke.py --verify` rehashes the real video and checks
   its exact manifest hash; doctor ensures project Python is present.
 
 ## Shared toolchain passed as bin path (observed, 22 Dec 2026)
@@ -295,13 +295,13 @@ marked as examples.
 - Exact error: `ValueError: Story segment has no substantial visual change`.
 - Cause: ffmpeg's `fps` filter rounded sample times and returned one shot twice.
 - Fix: select the exact middle frame of each planned moment.
-- Check: `scripts/export_checks.py` passes on the job; a truly still segment fails.
+- Check: `scripts/release/export_checks.py` passes on the job; a truly still segment fails.
 
 ## Paid OpenAI backup fails with "context manager protocol"
 
 `http.client.HTTPSConnection` is not a context manager, so every paid call crashed
 before 2026-12-26 while the unit tests passed on a fake that was one. Use
-`contextlib.closing`. Check: `python scripts/openai_metered.py` in the main checkout
+`contextlib.closing`. Check: `scripts/py scripts/core/openai_metered.py` in the main checkout
 must print PASS (a free model lookup).
 
 ## Voice stage fails after three attempts (27 Dec 2026)

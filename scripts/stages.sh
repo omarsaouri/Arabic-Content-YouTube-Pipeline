@@ -1,6 +1,6 @@
 # Internal entry only. The lock descriptor survives the shell and its stages.
 set -Eeuo pipefail
-"$PYTHON" -c 'import sys; sys.path.insert(0, "scripts"); import jobs; jobs.require_job()'
+"$PYTHON" -c 'import jobs; jobs.require_job()'
 WORK="jobs/$PIPELINE_JOB"
 LOG="logs/$(date +%F).log"
 # `set -e` aborts before any trailing `if [ $? -ne 0 ]` could run, so failure
@@ -82,7 +82,7 @@ fi
 case "$sleep_state" in
     0) if [ -n "${UNTIL:-}" ]; then
         # $PPID is the hub's worker: every launcher before this one used exec.
-        "$PYTHON" scripts/sleep_guard.py "$PPID" >>"$LOG" 2>&1 ||
+        "$PYTHON" scripts/core/sleep_guard.py "$PPID" >>"$LOG" 2>&1 ||
             warn_power 'closed-lid protection denied; continue with caffeinate and lid open'
        else
         sleep_change_pending=1
@@ -120,6 +120,7 @@ progress() {
     fi
 }
 
+# A step is named by its file; the glob finds the folder that holds it.
 run_step() {
     CURRENT_STEP="$1"
     progress "START: $1"
@@ -130,10 +131,10 @@ run_step() {
     if [ "$1" = generate_script.py ] && { true >&9; } 2>/dev/null; then
         # Mirror script diagnostics to the launcher while retaining the stage exit status.
         # shellcheck disable=SC2086
-        $NICE "$PYTHON" "scripts/$1" 2>&1 >> "$LOG" | tee -a "$LOG" >&9
+        $NICE "$PYTHON" scripts/*/"$1" 2>&1 >> "$LOG" | tee -a "$LOG" >&9
     else
         # shellcheck disable=SC2086
-        $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1
+        $NICE "$PYTHON" scripts/*/"$1" >> "$LOG" 2>&1
     fi
     progress "DONE: $1"
 }
@@ -149,7 +150,7 @@ run_step_optional() {
     progress "START: $1 (optional)"
     local code=0
     # shellcheck disable=SC2086
-    $NICE "$PYTHON" "scripts/$1" >> "$LOG" 2>&1 || code=$?
+    $NICE "$PYTHON" scripts/*/"$1" >> "$LOG" 2>&1 || code=$?
     if [ "$code" = 0 ]; then
         progress "DONE: $1"
     elif [ "$code" = 75 ]; then
@@ -188,7 +189,7 @@ checkpoint() {
 run_prepared() {
     CURRENT_STEP="prepared-inputs:$1"
     progress "START: $CURRENT_STEP"
-    "$PYTHON" scripts/prepared_inputs.py "$1" >> "$LOG" 2>&1
+    "$PYTHON" scripts/core/prepared_inputs.py "$1" >> "$LOG" 2>&1
     progress "DONE: $CURRENT_STEP"
 }
 

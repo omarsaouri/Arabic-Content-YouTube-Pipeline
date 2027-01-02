@@ -19,3 +19,9 @@ case "$TOOLCHAIN" in
     *) echo 'FAIL: TOOLCHAIN must be the shared or local project prefix' >&2; return 2 ;;
 esac
 export TOOLCHAIN
+# The scripts import each other by plain name from every step folder.
+PYTHONPATH=""
+for folder in core write voice images video release; do
+    PYTHONPATH="$PYTHONPATH${PYTHONPATH:+:}$PROJECT_DIR/scripts/$folder"
+done
+export PYTHONPATH

@@ -16,11 +16,11 @@ class Jobs(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        for d in ("scripts", "logs", "work", "bin"):
+        for d in ("logs", "work", "bin"):
             (self.root / d).mkdir()
-        for f in ("jobs.py", "config.py", "stages.sh", "prepared_inputs.py", "toolchain.sh",
-                  "command_path.sh", "sleep_guard.py"):
-            shutil.copy(Path("scripts") / f, self.root / "scripts")
+        shutil.copytree("scripts", self.root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        folders = ("core", "write", "voice", "images", "video", "release")
+        self.pythonpath = ":".join(str(self.root / "scripts" / f) for f in folders)
         for f in ("date", "seq", "openssl"):
             (self.root / "bin" / f).symlink_to(shutil.which(f))
         for f in ("curl", "ffmpeg", "caffeinate"):
@@ -30,7 +30,7 @@ class Jobs(unittest.TestCase):
                               'printf audio > "${@: -1}"; fi\n')
             binary.chmod(0o700)
         # Stub every stage, including state. No inherited credentials or host tools.
-        for f in Path("scripts").glob("*.py"):
+        for f in Path("scripts").glob("*/*.py"):
             if f.name in ("jobs.py", "config.py", "prepared_inputs.py", "sleep_guard.py"):
                 continue
             (self.root / f).write_text("""
@@ -65,10 +65,10 @@ for stage, output, content in (
 """)
 
     def launch(self, *args: str, **env: str) -> subprocess.Popen:
-        return subprocess.Popen([sys.executable, 'scripts/jobs.py', *args], cwd=self.root,
+        return subprocess.Popen([sys.executable, 'scripts/core/jobs.py', *args], cwd=self.root,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 start_new_session=True,
-                                env={"PATH": str(self.root / "bin"), "PRIVACY_STATUS": "private", **env})
+                                env={"PATH": str(self.root / "bin"), "PYTHONPATH": self.pythonpath, "PRIVACY_STATUS": "private", **env})
 
     def power_stubs(self, baseline: str = "0") -> None:
         (self.root / "sleep-state").write_text(baseline + "\n")
@@ -311,8 +311,8 @@ while :; do /bin/sleep .05; done
 
     def test_preflight(self) -> None:
         for settings in ({}, {"PRIVACY_STATUS": "public"}, {"SKIP_UPLOAD": "yes"}):
-            result = subprocess.run([sys.executable, "scripts/jobs.py"], cwd=self.root,
-                                    env={"PATH": str(self.root / "bin"), **settings},
+            result = subprocess.run([sys.executable, "scripts/core/jobs.py"], cwd=self.root,
+                                    env={"PATH": str(self.root / "bin"), "PYTHONPATH": self.pythonpath, **settings},
                                     capture_output=True, timeout=5)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((self.root / "jobs").exists())
@@ -528,10 +528,10 @@ while :; do /bin/sleep .05; done
         import time
         self.power_stubs("0")
         worker = subprocess.Popen(
-            ["/bin/sh", "-c", f"'{sys.executable}' scripts/jobs.py --until setup; read x; "
-                              f"'{sys.executable}' scripts/jobs.py --until idea; read x"],
+            ["/bin/sh", "-c", f"'{sys.executable}' scripts/core/jobs.py --until setup; read x; "
+                              f"'{sys.executable}' scripts/core/jobs.py --until idea; read x"],
             cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env={"PATH": str(self.root / "bin"), "PRIVACY_STATUS": "private", "HUB_RUN": "r1"})
+            env={"PATH": str(self.root / "bin"), "PYTHONPATH": self.pythonpath, "PRIVACY_STATUS": "private", "HUB_RUN": "r1"})
 
         def wait(ready) -> None:
             for _ in range(200):
@@ -561,11 +561,12 @@ while :; do /bin/sleep .05; done
         from tests.test_upload import Upload, make_test_key, sign_fixture
         for name in ("studio", "formats", "visual_plan", "visual_query", "topics", "generate_script", "generate_idea", "critique_script",
                      "upload_youtube", "update_state", "review_gate", "export_checks"):
-            shutil.copy(Path("scripts") / (name + ".py"), self.root / "scripts")
+            source, = Path("scripts").glob(f"*/{name}.py")
+            shutil.copy(source, self.root / source)
         # This fixture exercises signed review and resume; media and plan
         # validation have their own tests and require Pillow/ffmpeg.
-        (self.root / "scripts/visual_plan.py").write_text("def validate(job, timeline): return {}\n")
-        studio_fixture = self.root / "scripts/studio.py"
+        (self.root / "scripts/images/visual_plan.py").write_text("def validate(job, timeline): return {}\n")
+        studio_fixture = self.root / "scripts/release/studio.py"
         studio_fixture.write_text(studio_fixture.read_text().replace(
             'if __name__ == "__main__":',
             "validate_visual_plan = lambda job, timeline: "
@@ -573,14 +574,14 @@ while :; do /bin/sleep .05; done
             'if __name__ == "__main__":'))
         # Composed fixture media is placeholder bytes. Keep the review control
         # real while substituting only its separate media measurement helper.
-        with (self.root / "scripts/review_gate.py").open("a") as out:
+        with (self.root / "scripts/release/review_gate.py").open("a") as out:
             out.write("""
 def check_export(job, info):  # fixture media only
     if Path("reject-export").exists():
         raise ValueError("fixture measurement failed")
 """)
         # Substitute only the external adapter in the private fixture copy.
-        adapter = self.root / "scripts/upload_youtube.py"
+        adapter = self.root / "scripts/release/upload_youtube.py"
         code = adapter.read_text()
         adapter.write_text(code[:code.index("def connect")] + """
 def connect():
@@ -597,7 +598,7 @@ def connect():
         history = self.root / "state/topics_used.json"
         history.write_text('{"topics":["Petra"]}')
         # Real idea, script and critique stages with in-process model doubles.
-        (self.root / "scripts/models.py").write_text("""
+        (self.root / "scripts/core/models.py").write_text("""
 import json
 from pathlib import Path
 from config import WORK
@@ -626,7 +627,7 @@ def ask_json(prompt, research=False, record_writer=False, exclude=None):
             sub["visual_evidence"] = {"subject_en": "fortress", "place_en": "Lisbon",
                                       "event_year": None}
         script_file.write_text(json.dumps(prepared_script, ensure_ascii=False))
-        (self.root / "scripts/render_final.py").write_text("""
+        (self.root / "scripts/video/render_final.py").write_text("""
 import shutil
 from config import WORK
 for f in ("grid.png", "final_video.mp4", "visual_attribution.json", "timeline.json"):

@@ -114,7 +114,7 @@ def add_reminder_overlay(clip_path: pathlib.Path, duration: float) -> None:
     """
     if not REMINDER_PATH.exists():
         raise FileNotFoundError(
-            f"missing {REMINDER_PATH} — run scripts/generate_channel_branding.py once")
+            f"missing {REMINDER_PATH} — run scripts/images/generate_channel_branding.py once")
     fade_out_start = REMINDER_DELAY + REMINDER_FADE + REMINDER_HOLD
     fade_out_end = fade_out_start + REMINDER_FADE
     filter_complex = (

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Project Python with every step folder importable, from the project root:
+# scripts/py scripts/release/publish.py --auto
+set -Eeuo pipefail
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_DIR"
+source scripts/toolchain.sh
+python="$TOOLCHAIN/bin/python"
+unset TOOLCHAIN  # a child that loads toolchain.sh finds its own
+exec "$python" "$@"
